@@ -1,11 +1,12 @@
 import math
-from typing import Optional
+from typing import Optional, Dict, Any
 from PySide6.QtCore import Qt, QPointF, Signal
 from PySide6.QtGui import QPainter, QPen, QBrush, QColor, QFont, QPolygonF
 from PySide6.QtWidgets import QGraphicsView, QGraphicsScene
+from trussapp.core.domain import TrussModel
 
 class TrussCanvas(QGraphicsView):
-    """Vùng vẽ hiển thị sơ đồ tổng thể hệ giàn hoặc sơ đồ tách nút/thanh."""
+    """Vùng vẽ đồ họa hỗ trợ 3 chế độ: Tổng thể (Overview), Tách nút (Joint), Chi tiết thanh (Member)."""
     object_selected = Signal(str, str)  # (type: 'joint'/'member', id)
 
     def __init__(self, parent=None):
@@ -15,121 +16,223 @@ class TrussCanvas(QGraphicsView):
         self.setRenderHint(QPainter.Antialiasing)
         self.setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
         self.view_mode = "overview"
-        self.selected_target = None
-        
-        self.points = {}
-        self.members = {}
-        self.loads = {}
-        self.supports = {}
-        self.results = None 
+        self.selected_target_id = None
+        self.model = TrussModel()
+        self.results = None
+        self.scale_factor = 45.0
+        self.offset_x = 120.0
+        self.offset_y = 320.0
 
-        self.scale_factor = 40.0
-        self.offset_x = 100.0
-        self.offset_y = 300.0
-
-    def set_data(self, points, members, loads, supports, results=None):
-        self.points = points
-        self.members = members
-        self.loads = loads
-        self.supports = supports
+    def set_model_and_results(self, model: TrussModel, results: Optional[Dict[str, Any]] = None):
+        self.model = model
         self.results = results
         self.redraw()
 
-    def set_view_mode(self, mode: str, target: Optional[str] = None):
+    def set_view_mode(self, mode: str, target_id: Optional[str] = None):
         self.view_mode = mode
-        self.selected_target = target
+        self.selected_target_id = target_id
         self.redraw()
 
     def redraw(self):
         self.scene.clear()
-        if self.view_mode == "joint" and self.selected_target:
-            self._draw_isolated_joint(self.selected_target)
+        if self.view_mode == "joint" and self.selected_target_id:
+            self._draw_isolated_joint(self.selected_target_id)
             return
-
+        elif self.view_mode == "member" and self.selected_target_id:
+            self._draw_isolated_member(self.selected_target_id)
+            return
+        
         self._draw_axes()
 
-        for m_id, (m_name, p1_id, p2_id) in self.members.items():
-            if p1_id in self.points and p2_id in self.points:
-                _, x1, y1 = self.points[p1_id]
-                _, x2, y2 = self.points[p2_id]
-                sx1, sy1 = self.to_screen(x1, y1)
-                sx2, sy2 = self.to_screen(x2, y2)
-                
-                pen = QPen(QColor(60, 60, 60), 3)
+        # 1. Vẽ các thanh
+        for m_id, mem in self.model.members.items():
+            if mem.start_point in self.model.points and mem.end_point in self.model.points:
+                p1 = self.model.points[mem.start_point]
+                p2 = self.model.points[mem.end_point]
+                sx1, sy1 = self.to_screen(p1.x, p1.y)
+                sx2, sy2 = self.to_screen(p2.x, p2.y)
+                pen = QPen(QColor(70, 70, 70), 3)
                 if self.results and "members" in self.results:
                     N = self.results["members"].get(m_id, 0.0)
                     if N > 1e-3:
-                        pen = QPen(QColor(220, 50, 50), 4)
+                        pen = QPen(QColor(220, 40, 40), 4)
                     elif N < -1e-3:
-                        pen = QPen(QColor(30, 100, 220), 4)
+                        pen = QPen(QColor(30, 110, 230), 4)
                 
                 line = self.scene.addLine(sx1, sy1, sx2, sy2, pen)
-                line.setToolTip(f"Thanh {m_name}")
-                
+                line.setToolTip(f"Thanh {mem.name} (Click để xem chi tiết thanh)")
                 mx, my = (sx1 + sx2) / 2, (sy1 + sy2) / 2
-                text = self.scene.addText(m_name, QFont("Arial", 9, QFont.Bold))
-                text.setPos(mx - 10, my - 15)
-                text.setDefaultTextColor(QColor(80, 80, 80))
+                t_m = self.scene.addText(mem.name, QFont("Arial", 9, QFont.Bold))
+                t_m.setPos(mx - 10, my - 15)
+                t_m.setDefaultTextColor(QColor(80, 80, 80))
 
-        for s_id, (s_name, p_id, s_type) in self.supports.items():
-            if p_id in self.points:
-                _, px, py = self.points[p_id]
-                sx, sy = self.to_screen(px, py)
-                self._draw_support_icon(sx, sy, s_type)
+        # 2. Vẽ gối tựa
+        for supp in self.model.supports.values():
+            if supp.point in self.model.points:
+                p = self.model.points[supp.point]
+                sx, sy = self.to_screen(p.x, p.y)
+                self._draw_support_icon(sx, sy, supp.type)
 
-        for l_id, (l_name, p_id, fx, fy) in self.loads.items():
-            if p_id in self.points:
-                _, px, py = self.points[p_id]
-                sx, sy = self.to_screen(px, py)
-                self._draw_arrow(sx, sy, fx, fy, QColor(200, 30, 30), f"{l_name} ({fx},{fy})N")
+        # 3. Vẽ tải trọng ngoài
+        for load in self.model.loads.values():
+            if load.point in self.model.points:
+                p = self.model.points[load.point]
+                sx, sy = self.to_screen(p.x, p.y)
+                self._draw_arrow(sx, sy, load.Fx, load.Fy, QColor(220, 20, 20), f"{load.name} ({load.Fx:g},{load.Fy:g})N")
 
+        # 4. Vẽ phản lực liên kết
         if self.results and "reactions" in self.results:
             for p_id, (rx, ry) in self.results["reactions"].items():
-                if p_id in self.points:
-                    _, px, py = self.points[p_id]
-                    sx, sy = self.to_screen(px, py)
+                if p_id in self.model.points:
+                    p = self.model.points[p_id]
+                    sx, sy = self.to_screen(p.x, p.y)
                     if abs(rx) > 1e-3 or abs(ry) > 1e-3:
-                        self._draw_arrow(sx, sy, -rx, -ry, QColor(0, 150, 0), f"R ({rx:.1f}, {ry:.1f})N")
+                        self._draw_arrow(sx, sy, -rx, -ry, QColor(0, 150, 40), f"R ({rx:.1f}, {ry:.1f})N")
 
-        for p_id, (p_name, px, py) in self.points.items():
-            sx, sy = self.to_screen(px, py)
-            self.scene.addEllipse(sx - 6, sy - 6, 12, 12, QPen(Qt.black, 2), QBrush(QColor(255, 200, 0)))
-            text = self.scene.addText(p_name, QFont("Arial", 10, QFont.Bold))
-            text.setPos(sx + 8, sy - 12)
+        # 5. Vẽ các nút tròn
+        for p_id, p in self.model.points.items():
+            sx, sy = self.to_screen(p.x, p.y)
+            node_item = self.scene.addEllipse(sx - 7, sy - 7, 14, 14, QPen(Qt.black, 2), QBrush(QColor(255, 195, 0)))
+            node_item.setToolTip(f"Nút {p.name} (Click để tách nút)")
+            t_p = self.scene.addText(p.name, QFont("Arial", 10, QFont.Bold))
+            t_p.setPos(sx + 9, sy - 14)
+
+    def mousePressEvent(self, event):
+        pos = self.mapToScene(event.pos())
+        for p_id, p in self.model.points.items():
+            sx, sy = self.to_screen(p.x, p.y)
+            if math.hypot(pos.x() - sx, pos.y() - sy) <= 12:
+                self.object_selected.emit("joint", p_id)
+                return
+
+        for m_id, mem in self.model.members.items():
+            if mem.start_point in self.model.points and mem.end_point in self.model.points:
+                p1 = self.model.points[mem.start_point]
+                p2 = self.model.points[mem.end_point]
+                sx1, sy1 = self.to_screen(p1.x, p1.y)
+                sx2, sy2 = self.to_screen(p2.x, p2.y)
+                dist = self._dist_point_to_segment(pos.x(), pos.y(), sx1, sy1, sx2, sy2)
+                if dist <= 6.0:
+                    self.object_selected.emit("member", m_id)
+                    return
+        super().mousePressEvent(event)
+
+    def _dist_point_to_segment(self, px, py, x1, y1, x2, y2):
+        l2 = (x2 - x1)**2 + (y2 - y1)**2
+        if l2 == 0:
+            return math.hypot(px - x1, py - y1)
+        t = max(0, min(1, ((px - x1)*(x2 - x1) + (py - y1)*(y2 - y1)) / l2))
+        proj_x = x1 + t * (x2 - x1)
+        proj_y = y1 + t * (y2 - y1)
+        return math.hypot(px - proj_x, py - proj_y)
 
     def _draw_isolated_joint(self, joint_id: str):
-        if joint_id not in self.points:
+        if joint_id not in self.model.points:
             return
-        p_name, px, py = self.points[joint_id]
-        cx, cy = 250.0, 200.0
-        self.scene.addEllipse(cx - 10, cy - 10, 20, 20, QPen(Qt.black, 2), QBrush(QColor(255, 180, 0)))
-        t = self.scene.addText(f"NÚT {p_name} (TÁCH NÚT)", QFont("Arial", 12, QFont.Bold))
-        t.setPos(cx - 60, cy - 160)
+        p = self.model.points[joint_id]
+        cx, cy = 300.0, 220.0
+        title = self.scene.addText(f"SƠ ĐỒ TÁCH NÚT: {p.name}", QFont("Arial", 13, QFont.Bold))
+        title.setPos(cx - 90, cy - 170)
+        self.scene.addEllipse(cx - 12, cy - 12, 24, 24, QPen(Qt.black, 2), QBrush(QColor(255, 195, 0)))
+        
+        sum_fx, sum_fy = 0.0, 0.0
 
-        for m_id, (m_name, p1_id, p2_id) in self.members.items():
-            other_id = p2_id if p1_id == joint_id else (p1_id if p2_id == joint_id else None)
-            if other_id and other_id in self.points:
-                _, ox, oy = self.points[other_id]
-                angle = math.atan2(oy - py, ox - px)
+        for m_id, mem in self.model.members.items():
+            other_id = None
+            if mem.start_point == joint_id:
+                other_id = mem.end_point
+            elif mem.end_point == joint_id:
+                other_id = mem.start_point
+                
+            if other_id and other_id in self.model.points:
+                op = self.model.points[other_id]
+                dx, dy = op.x - p.x, op.y - p.y
+                angle = math.atan2(dy, dx)
                 N = self.results["members"].get(m_id, 0.0) if self.results else 0.0
-                length = 70.0
+                sum_fx += N * math.cos(angle)
+                sum_fy += N * math.sin(angle)
+                
+                length = 90.0
                 ex = cx + length * math.cos(angle)
                 ey = cy - length * math.sin(angle)
-                pen = QPen(QColor(200, 0, 0) if N >= 0 else QColor(0, 80, 200), 3)
+                pen = QPen(QColor(220, 30, 30) if N >= 0 else QColor(30, 110, 230), 3)
                 self.scene.addLine(cx, cy, ex, ey, pen)
-                lbl = self.scene.addText(f"N_{m_name} = {N:.1f} N", QFont("Arial", 9, QFont.Bold))
-                lbl.setPos(ex + 5, ey - 10)
+                
+                state_lbl = f"(Kéo)" if N > 0 else (f"(Nén)" if N < 0 else "")
+                lbl = self.scene.addText(f"N_{mem.name} = {N:.1f} N {state_lbl}", QFont("Arial", 9, QFont.Bold))
+                lbl.setPos(ex + (10 if math.cos(angle)>=0 else -120), ey - 10)
+
+        for load in self.model.loads.values():
+            if load.point == joint_id:
+                sum_fx += load.Fx
+                sum_fy += load.Fy
+                self._draw_arrow(cx, cy, load.Fx, load.Fy, QColor(220, 20, 20), f"{load.name} ({load.Fx:g},{load.Fy:g})N")
+
+        if self.results and "reactions" in self.results and joint_id in self.results["reactions"]:
+            rx, ry = self.results["reactions"][joint_id]
+            sum_fx += rx
+            sum_fy += ry
+            if abs(rx) > 1e-3 or abs(ry) > 1e-3:
+                self._draw_arrow(cx, cy, -rx, -ry, QColor(0, 150, 40), f"Phản lực R ({rx:.1f}, {ry:.1f})N")
+
+        eq_text = self.scene.addText(f"Kiểm tra Cân bằng: ∑Fx = {sum_fx:.2f} N | ∑Fy = {sum_fy:.2f} N", QFont("Arial", 10, QFont.Bold))
+        eq_text.setPos(cx - 150, cy + 140)
+        eq_text.setDefaultTextColor(QColor(0, 120, 0) if abs(sum_fx)<1.0 and abs(sum_fy)<1.0 else QColor(200, 0, 0))
+
+    def _draw_isolated_member(self, member_id: str):
+        if member_id not in self.model.members:
+            return
+        mem = self.model.members[member_id]
+        if mem.start_point not in self.model.points or mem.end_point not in self.model.points:
+            return
+
+        p1 = self.model.points[mem.start_point]
+        p2 = self.model.points[mem.end_point]
+        L = math.hypot(p2.x - p1.x, p2.y - p1.y)
+        angle_deg = math.degrees(math.atan2(p2.y - p1.y, p2.x - p1.x))
+        N = self.results["members"].get(member_id, 0.0) if self.results else 0.0
+
+        mat_name, A, E, density = "Mặc định", 0.001, 210.0, 7850.0
+        if mem.material in self.model.materials:
+            mat = self.model.materials[mem.material]
+            mat_name, A, E, density = mat.name, mat.A, mat.E, mat.density
+
+        sigma = (N / A) / 1e6 if A > 0 else 0.0
+        cx, cy = 300.0, 200.0
+
+        title = self.scene.addText(f"CHI TIẾT THANH: {mem.name} (Nối {p1.name} - {p2.name})", QFont("Arial", 13, QFont.Bold))
+        title.setPos(cx - 140, cy - 140)
+
+        pen_color = QColor(220, 30, 30) if N >= 0 else QColor(30, 110, 230)
+        self.scene.addLine(cx - 120, cy, cx + 120, cy, QPen(pen_color, 8))
+        self.scene.addEllipse(cx - 128, cy - 8, 16, 16, QPen(Qt.black, 2), QBrush(QColor(255, 195, 0)))
+        self.scene.addEllipse(cx + 112, cy - 8, 16, 16, QPen(Qt.black, 2), QBrush(QColor(255, 195, 0)))
+
+        t1 = self.scene.addText(f"Nút {p1.name}", QFont("Arial", 9, QFont.Bold))
+        t1.setPos(cx - 140, cy + 15)
+        t2 = self.scene.addText(f"Nút {p2.name}", QFont("Arial", 9, QFont.Bold))
+        t2.setPos(cx + 100, cy + 15)
+
+        info_text = (
+            f"• Chiều dài L: {L:.3f} m\n"
+            f"• Góc nghiêng θ: {angle_deg:.2f}°\n"
+            f"• Vật liệu: {mat_name} (A = {A*1e4:.2f} cm², E = {E:g} GPa)\n"
+            f"• Ứng lực dọc N: {N:.2f} N ({'Kéo (+)' if N>0 else ('Nén (-)' if N<0 else 'Thanh 0')})\n"
+            f"• Ứng suất pháp σ: {sigma:.2f} MPa"
+        )
+        t_info = self.scene.addText(info_text, QFont("Arial", 10))
+        t_info.setPos(cx - 130, cy + 55)
 
     def _draw_axes(self):
-        pen = QPen(QColor(180, 180, 180), 1, Qt.DashLine)
-        self.scene.addLine(0, self.offset_y, 600, self.offset_y, pen)
-        self.scene.addLine(self.offset_x, 0, self.offset_x, 500, pen)
+        pen = QPen(QColor(210, 210, 210), 1, Qt.DashLine)
+        self.scene.addLine(-50, self.offset_y, 700, self.offset_y, pen)
+        self.scene.addLine(self.offset_x, -50, self.offset_x, 600, pen)
 
     def _draw_support_icon(self, sx, sy, s_type):
         pen = QPen(Qt.black, 2)
         if s_type == "pin":
             poly = QPolygonF([QPointF(sx, sy), QPointF(sx - 10, sy + 15), QPointF(sx + 10, sy + 15)])
-            self.scene.addPolygon(poly, pen, QBrush(QColor(150, 150, 150)))
+            self.scene.addPolygon(poly, pen, QBrush(QColor(160, 160, 160)))
         elif s_type == "roller_y":
             poly = QPolygonF([QPointF(sx, sy), QPointF(sx - 10, sy + 12), QPointF(sx + 10, sy + 12)])
             self.scene.addPolygon(poly, pen, QBrush(QColor(200, 200, 200)))
@@ -138,18 +241,20 @@ class TrussCanvas(QGraphicsView):
         elif s_type == "roller_x":
             poly = QPolygonF([QPointF(sx, sy), QPointF(sx - 12, sy - 10), QPointF(sx - 12, sy + 10)])
             self.scene.addPolygon(poly, pen, QBrush(QColor(200, 200, 200)))
+            self.scene.addEllipse(sx - 18, sy - 8, 6, 6, pen)
+            self.scene.addEllipse(sx - 18, sy + 2, 6, 6, pen)
 
     def _draw_arrow(self, sx, sy, fx, fy, color, text):
         if abs(fx) < 1e-3 and abs(fy) < 1e-3:
             return
         angle = math.atan2(fy, fx)
-        length = 50.0
+        length = 55.0
         ex = sx + length * math.cos(angle)
         ey = sy - length * math.sin(angle)
         pen = QPen(color, 2.5)
         self.scene.addLine(sx, sy, ex, ey, pen)
         lbl = self.scene.addText(text, QFont("Arial", 8, QFont.Bold))
-        lbl.setPos(ex, ey)
+        lbl.setPos(ex + (5 if math.cos(angle)>=0 else -80), ey - 5)
 
     def to_screen(self, x, y):
         return self.offset_x + x * self.scale_factor, self.offset_y - y * self.scale_factor
