@@ -13,142 +13,96 @@ Three small collaborators:
     StabilityAnalyzer     decides stable / mechanism / indeterminate from G
     EquilibriumSolver     solves G x = -P
 """
-from __future__ import annotations
-
-from dataclasses import dataclass, field
-
+import math
 import numpy as np
+from typing import Dict, Any
+from trussapp.core.domain import TrussModel
+from trussapp.core.validation import validate_truss
 
-from .domain import SUPPORTS, Axis, SupportRegistry, Truss
-from .results import AnalysisStatus
+def solve_statics(model: TrussModel) -> Dict[str, Any]:
+    """Giải ma trận cân bằng tĩnh học A * X = b cho hệ giàn 2D."""
+    is_valid, status = validate_truss(model)
+    if not is_valid:
+        return {"status": status, "reactions": {}, "members": {}}
 
-RANK_TOL = 1e-9  # relative singular value threshold used for rank decisions
+    node_ids = list(model.points.keys())
+    member_ids = list(model.members.keys())
+    n = len(node_ids)
+    m = len(member_ids)
+    node_idx = {p_id: i for i, p_id in enumerate(node_ids)}
 
+    reactions_info = []
+    for supp in model.supports.values():
+        if supp.point in node_idx:
+            if supp.type == "pin":
+                reactions_info.append((supp.point, 'x'))
+                reactions_info.append((supp.point, 'y'))
+            elif supp.type == "roller_y":
+                reactions_info.append((supp.point, 'y'))
+            elif supp.type == "roller_x":
+                reactions_info.append((supp.point, 'x'))
 
-@dataclass(frozen=True)
-class Unknown:
-    kind: str  # "member" | "reaction"
-    owner_id: str  # member id or support id
-    axis: Axis | None = None  # reactions only
+    r = len(reactions_info)
+    total_unknowns = m + r
+    total_eqs = 2 * n
 
+    A = np.zeros((total_eqs, total_unknowns))
+    b = np.zeros(total_eqs)
 
-@dataclass
-class EquilibriumSystem:
-    matrix: np.ndarray  # G, shape (2n, m + q)
-    rhs: np.ndarray  # -P, shape (2n,)
-    unknowns: list
-    joint_ids: list  # row order: (x, y) of each joint
-    geometries: dict  # member id -> MemberGeometry
-    global_matrix: np.ndarray  # 3 x q rigid-body equilibrium of the reactions
+    for m_idx, m_id in enumerate(member_ids):
+        mem = model.members[m_id]
+        p1 = model.points[mem.start_point]
+        p2 = model.points[mem.end_point]
+        dx = p2.x - p1.x
+        dy = p2.y - p1.y
+        L = math.hypot(dx, dy)
+        cos_t = dx / L
+        sin_t = dy / L
 
-    @property
-    def n_joints(self) -> int:
-        return len(self.joint_ids)
+        idx1 = node_idx[mem.start_point]
+        idx2 = node_idx[mem.end_point]
 
-    @property
-    def n_members(self) -> int:
-        return sum(1 for u in self.unknowns if u.kind == "member")
+        A[2 * idx1, m_idx] += cos_t
+        A[2 * idx1 + 1, m_idx] += sin_t
+        A[2 * idx2, m_idx] -= cos_t
+        A[2 * idx2 + 1, m_idx] -= sin_t
 
-    @property
-    def n_reactions(self) -> int:
-        return sum(1 for u in self.unknowns if u.kind == "reaction")
-
-
-class EquilibriumAssembler:
-    def __init__(self, registry: SupportRegistry = SUPPORTS):
-        self._registry = registry
-
-    def assemble(self, truss: Truss) -> EquilibriumSystem:
-        joint_ids = [p.id for p in truss.points]
-        row = {pid: 2 * i for i, pid in enumerate(joint_ids)}
-        xc, yc = truss.centroid
-        geometries = {m.id: truss.geometry_of(m) for m in truss.members}
-
-        columns, unknowns, global_cols = [], [], []
-        for member in truss.members:
-            g = geometries[member.id]
-            col = np.zeros(2 * len(joint_ids))
-            a, b = row[member.start_point], row[member.end_point]
-            col[a], col[a + 1] = g.ux, g.uy  # tension pulls the start joint toward the end
-            col[b], col[b + 1] = -g.ux, -g.uy
-            columns.append(col)
-            unknowns.append(Unknown("member", member.id))
-
-        for support in truss.supports:
-            point = truss.point(support.point)
-            for axis in self._registry.get(support.kind).reaction_axes:
-                col = np.zeros(2 * len(joint_ids))
-                if axis is Axis.X:
-                    col[row[support.point]] = 1.0
-                    global_cols.append([1.0, 0.0, -(point.y - yc)])
-                else:
-                    col[row[support.point] + 1] = 1.0
-                    global_cols.append([0.0, 1.0, point.x - xc])
-                columns.append(col)
-                unknowns.append(Unknown("reaction", support.id, axis))
-
-        load_vector = np.zeros(2 * len(joint_ids))
-        for load in truss.loads:
-            load_vector[row[load.point]] += load.fx
-            load_vector[row[load.point] + 1] += load.fy
-
-        matrix = np.array(columns).T if columns else np.zeros((2 * len(joint_ids), 0))
-        global_matrix = np.array(global_cols).T if global_cols else np.zeros((3, 0))
-        return EquilibriumSystem(matrix, -load_vector, unknowns, joint_ids, geometries, global_matrix)
-
-
-@dataclass
-class StabilityReport:
-    status: AnalysisStatus
-    equations: int
-    unknowns: int
-    rank: int
-    external_rank: int
-    mechanisms: int  # equations - rank
-    degree: int  # unknowns - equations (> 0: statically indeterminate)
-    params: dict = field(default_factory=dict)
-
-
-def matrix_rank(matrix: np.ndarray) -> int:
-    if matrix.size == 0:
-        return 0
-    s = np.linalg.svd(matrix, compute_uv=False)
-    return int((s > RANK_TOL * s[0]).sum()) if s[0] > 0 else 0
-
-
-class StabilityAnalyzer:
-    """Classifies the system from the rank of the joint-equilibrium matrix."""
-
-    def analyze(self, system: EquilibriumSystem) -> StabilityReport:
-        equations = system.matrix.shape[0]
-        unknowns = system.matrix.shape[1]
-        rank = matrix_rank(system.matrix)
-        external_rank = matrix_rank(system.global_matrix)
-        mechanisms = equations - rank
-        degree = unknowns - equations
-        if mechanisms > 0:
-            status = (AnalysisStatus.UNSTABLE_EXTERNAL if external_rank < 3
-                      else AnalysisStatus.UNSTABLE_INTERNAL)
-        elif degree > 0:
-            status = AnalysisStatus.INDETERMINATE
+    for r_idx, (p_id, comp) in enumerate(reactions_info):
+        col = m + r_idx
+        n_i = node_idx[p_id]
+        if comp == 'x':
+            A[2 * n_i, col] = 1.0
         else:
-            status = AnalysisStatus.SOLVED
-        return StabilityReport(status, equations, unknowns, rank, external_rank,
-                               mechanisms, degree,
-                               {"mechanisms": mechanisms, "degree": degree,
-                                "reactions": system.n_reactions})
+            A[2 * n_i + 1, col] = 1.0
 
+    for load in model.loads.values():
+        if load.point in node_idx:
+            n_i = node_idx[load.point]
+            b[2 * n_i] -= load.Fx
+            b[2 * n_i + 1] -= load.Fy
 
-@dataclass
-class Solution:
-    values: np.ndarray
-    residual: float  # largest |G x + P|
+    try:
+        rank_A = np.linalg.matrix_rank(A)
+        if rank_A < total_unknowns:
+            return {"status": "unstable_internal", "reactions": {}, "members": {}}
+        x_sol = np.linalg.solve(A, b)
+    except np.linalg.LinAlgError:
+        return {"status": "unstable_internal", "reactions": {}, "members": {}}
 
+    forces = {m_id: float(x_sol[i]) for i, m_id in enumerate(member_ids)}
+    
+    reactions = {p_id: [0.0, 0.0] for p_id in node_ids}
+    for r_idx, (p_id, comp) in enumerate(reactions_info):
+        val = float(x_sol[m + r_idx])
+        if comp == 'x':
+            reactions[p_id][0] += val
+        else:
+            reactions[p_id][1] += val
 
-class EquilibriumSolver:
-    def solve(self, system: EquilibriumSystem) -> Solution:
-        values = np.linalg.solve(system.matrix, system.rhs)
-        residual = float(np.abs(system.matrix @ values - system.rhs).max(initial=0.0))
-        tolerance = 1e-9 * max(1.0, float(np.abs(values).max(initial=0.0)))
-        values = np.where(np.abs(values) < tolerance, 0.0, values)
-        return Solution(values, residual)
+    reactions_dict = {p_id: (vals[0], vals[1]) for p_id, vals in reactions.items()}
+
+    return {
+        "status": "solved",
+        "reactions": reactions_dict,
+        "members": forces
+    }
