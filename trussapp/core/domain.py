@@ -1,23 +1,91 @@
-import math
-from dataclasses import dataclass, field, asdict
-from typing import Dict, List, Optional, Tuple, Any
+"""Domain model of a 2D planar pin-jointed truss.
 
-@dataclass
+Units: length = m, force = N, E = 1e9 Pa, A = m^2, density = kg/m^3.
+Axes: +x to the right, +y up.
+
+While a truss is being edited, numeric fields may be ``None`` (an unfinished
+table row). ``TrussValidator`` guards the solver against such drafts.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from enum import Enum
+
+from .errors import DuplicateIdError, UnknownEntityError
+
+
+class Axis(str, Enum):
+    X = "x"
+    Y = "y"
+
+
+@dataclass(frozen=True)
+class SupportKind:
+    """A support type: which displacement components it restrains.
+
+    Every restrained component produces one reaction force along that axis.
+    New support types are added by registering a new instance (open/closed).
+    """
+
+    key: str
+    reaction_axes: tuple
+
+    @property
+    def reaction_count(self) -> int:
+        return len(self.reaction_axes)
+
+
+class SupportRegistry:
+    """Lookup of the known support kinds."""
+
+    def __init__(self, kinds=()):
+        self._kinds = {}
+        for kind in kinds:
+            self.register(kind)
+
+    def register(self, kind: SupportKind) -> None:
+        self._kinds[kind.key] = kind
+
+    def get(self, key: str) -> SupportKind:
+        try:
+            return self._kinds[key]
+        except KeyError:
+            raise UnknownEntityError(f"unknown support kind '{key}'") from None
+
+    def __contains__(self, key) -> bool:
+        return key in self._kinds
+
+    def keys(self) -> list:
+        return list(self._kinds)
+
+
+# Pin: Ux = Uy = 0 -> Rx, Ry.   Roller: only one displacement restrained.
+SUPPORTS = SupportRegistry([
+    SupportKind("pin", (Axis.X, Axis.Y)),
+    SupportKind("roller_y", (Axis.Y,)),
+    SupportKind("roller_x", (Axis.X,)),
+])
+
+
+@dataclass(frozen=True)
 class Point:
     id: str
     name: str
-    x: float
-    y: float
+    x: float | None
+    y: float | None
 
-@dataclass
+
+@dataclass(frozen=True)
 class Material:
     id: str
     name: str
-    A: float          # Diện tích mặt cắt ngang (m²)
-    E: float          # Mô-đun đàn hồi (10⁹ Pa / GPa)
-    density: float    # Khối lượng riêng (kg/m³)
+    area: float | None  # A, m^2
+    modulus: float | None  # E, 1e9 Pa
+    density: float | None = 0.0  # kg/m^3
 
-@dataclass
+
+@dataclass(frozen=True)
 class Member:
     id: str
     name: str
@@ -25,49 +93,106 @@ class Member:
     end_point: str
     material: str
 
-@dataclass
+
+@dataclass(frozen=True)
 class Load:
+    """Point load applied on a joint (+fx right, +fy up)."""
+
     id: str
     name: str
     point: str
-    Fx: float         # Lực theo x (N)
-    Fy: float         # Lực theo y (N)
+    fx: float = 0.0
+    fy: float = 0.0
 
-@dataclass
+
+@dataclass(frozen=True)
 class Support:
     id: str
     name: str
     point: str
-    type: str         # 'pin', 'roller_y', 'roller_x'
+    kind: str  # key of a SupportKind
 
-@dataclass
-class TrussModel:
-    points: Dict[str, Point] = field(default_factory=dict)
-    members: Dict[str, Member] = field(default_factory=dict)
-    materials: Dict[str, Material] = field(default_factory=dict)
-    loads: Dict[str, Load] = field(default_factory=dict)
-    supports: Dict[str, Support] = field(default_factory=dict)
 
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "points": [asdict(p) for p in self.points.values()],
-            "members": [asdict(m) for m in self.members.values()],
-            "materials": [asdict(mat) for mat in self.materials.values()],
-            "loads": [asdict(l) for l in self.loads.values()],
-            "supports": [asdict(s) for s in self.supports.values()],
-        }
+@dataclass(frozen=True)
+class MemberGeometry:
+    """Length and orientation of a member (start -> end)."""
+
+    length: float
+    ux: float  # unit vector start -> end
+    uy: float
+    angle_deg: float  # from +x, counterclockwise
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "TrussModel":
-        model = cls()
-        for p in data.get("points", []):
-            model.points[p["id"]] = Point(**p)
-        for mat in data.get("materials", []):
-            model.materials[mat["id"]] = Material(**mat)
-        for m in data.get("members", []):
-            model.members[m["id"]] = Member(**m)
-        for l in data.get("loads", []):
-            model.loads[l["id"]] = Load(**l)
-        for s in data.get("supports", []):
-            model.supports[s["id"]] = Support(**s)
-        return model
+    def between(cls, start: Point, end: Point) -> "MemberGeometry":
+        dx, dy = end.x - start.x, end.y - start.y
+        length = math.hypot(dx, dy)
+        return cls(length, dx / length, dy / length, math.degrees(math.atan2(dy, dx)))
+
+
+@dataclass
+class Truss:
+    """Aggregate root: the five input tables of the program."""
+
+    points: list = field(default_factory=list)
+    members: list = field(default_factory=list)
+    materials: list = field(default_factory=list)
+    loads: list = field(default_factory=list)
+    supports: list = field(default_factory=list)
+
+    # ---- building ---------------------------------------------------------
+    def _add(self, table: list, entity):
+        if any(e.id == entity.id for e in table):
+            raise DuplicateIdError(f"duplicate id '{entity.id}'")
+        table.append(entity)
+        return entity
+
+    def add_point(self, point: Point) -> Point:
+        return self._add(self.points, point)
+
+    def add_member(self, member: Member) -> Member:
+        return self._add(self.members, member)
+
+    def add_material(self, material: Material) -> Material:
+        return self._add(self.materials, material)
+
+    def add_load(self, load: Load) -> Load:
+        return self._add(self.loads, load)
+
+    def add_support(self, support: Support) -> Support:
+        return self._add(self.supports, support)
+
+    # ---- queries ----------------------------------------------------------
+    @staticmethod
+    def _find(table: list, entity_id: str, what: str):
+        for entity in table:
+            if entity.id == entity_id:
+                return entity
+        raise UnknownEntityError(f"{what} '{entity_id}' not found")
+
+    def point(self, point_id: str) -> Point:
+        return self._find(self.points, point_id, "point")
+
+    def member(self, member_id: str) -> Member:
+        return self._find(self.members, member_id, "member")
+
+    def material(self, material_id: str) -> Material:
+        return self._find(self.materials, material_id, "material")
+
+    def geometry_of(self, member: Member) -> MemberGeometry:
+        return MemberGeometry.between(self.point(member.start_point), self.point(member.end_point))
+
+    def members_at(self, point_id: str) -> list:
+        return [m for m in self.members if point_id in (m.start_point, m.end_point)]
+
+    def loads_at(self, point_id: str) -> list:
+        return [l for l in self.loads if l.point == point_id]
+
+    def supports_at(self, point_id: str) -> list:
+        return [s for s in self.supports if s.point == point_id]
+
+    @property
+    def centroid(self) -> tuple:
+        pts = [p for p in self.points if p.x is not None and p.y is not None]
+        if not pts:
+            return 0.0, 0.0
+        return sum(p.x for p in pts) / len(pts), sum(p.y for p in pts) / len(pts)
