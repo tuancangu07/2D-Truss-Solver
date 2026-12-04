@@ -1,163 +1,211 @@
-"""Input tables of the desktop app: one editable table per truss table (5 tabs).
+"""Input tables of the desktop app: points, members, materials, loads, supports.
 
-The widgets only read and write plain dicts with the JSON keys of the input
-specification; parsing and validation stay in the core.
+The tables read and write plain dicts in the JSON format of
+`core.serialization` (cells stay text; `truss_from_dict` parses them tolerantly and
+the validator reports what is missing). Same columns as the web editor.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from contextlib import contextmanager
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QPushButton, QTableWidget,
-                               QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView,
+                               QPushButton, QTableWidget, QTableWidgetItem, QTabWidget,
+                               QVBoxLayout, QWidget)
 
 from ..core.domain import SUPPORTS
-from ..presentation.i18n import Translator
 
-
-@dataclass(frozen=True)
-class Column:
-    key: str  # JSON key
-    header: str  # translation key
-    default: str = ""  # "@id" copies the generated id
-    choices: tuple = ()
-
-
-# table key -> (id prefix, columns)
+# table -> (id prefix, [(json key, cell kind)]); kinds: text | number | points | materials | kinds
 SPECS = {
-    "points": ("P", (Column("id", "col.id"), Column("name", "col.name", "@id"),
-                     Column("x", "col.x", "0"), Column("y", "col.y", "0"))),
-    "members": ("M", (Column("id", "col.id"), Column("name", "col.name", "@id"),
-                      Column("start_point", "col.start"), Column("end_point", "col.end"),
-                      Column("material", "col.material"))),
-    "materials": ("MAT", (Column("id", "col.id"), Column("name", "col.name", "@id"),
-                          Column("A", "col.area", "0.001"), Column("E", "col.modulus", "200"),
-                          Column("density", "col.density", "7850"))),
-    "loads": ("L", (Column("id", "col.id"), Column("name", "col.name", "@id"),
-                    Column("point", "col.point"), Column("Fx", "col.fx", "0"),
-                    Column("Fy", "col.fy", "0"))),
-    "supports": ("S", (Column("id", "col.id"), Column("name", "col.name", "@id"),
-                       Column("point", "col.point"),
-                       Column("type", "col.type", "pin", tuple(SUPPORTS.keys())))),
+    "points": ("P", [("id", "text"), ("name", "text"), ("x", "number"), ("y", "number")]),
+    "members": ("T", [("id", "text"), ("name", "text"), ("start_point", "points"),
+                      ("end_point", "points"), ("material", "materials")]),
+    "materials": ("M", [("id", "text"), ("name", "text"), ("A", "number"), ("E", "number"),
+                        ("density", "number")]),
+    "loads": ("L", [("id", "text"), ("name", "text"), ("point", "points"), ("Fx", "number"),
+                    ("Fy", "number")]),
+    "supports": ("S", [("id", "text"), ("name", "text"), ("point", "points"), ("type", "kinds")]),
 }
+CHOICE_KINDS = ("points", "materials", "kinds")  # cells shown as a combo box
+
+
+@contextmanager
+def _silenced(widget):
+    widget.blockSignals(True)
+    try:
+        yield
+    finally:
+        widget.blockSignals(False)
 
 
 def _text(value) -> str:
-    return "" if value is None else str(value)
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
 
 
-class EditableTable(QWidget):
+class EntityTable(QWidget):
+    """One editable table with add / delete buttons."""
+
     changed = Signal()
 
-    def __init__(self, prefix: str, columns: tuple, parent=None):
+    def __init__(self, columns: list, blank_row, parent=None):
         super().__init__(parent)
-        self._prefix, self._columns, self._loading = prefix, columns, False
-        self.table = QTableWidget(0, len(columns))
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.table.itemChanged.connect(self._edited)
-        self.btn_add, self.btn_delete = QPushButton(), QPushButton()
-        self.btn_add.clicked.connect(self.add_row)
-        self.btn_delete.clicked.connect(self.delete_row)
+        self._columns, self._blank_row = columns, blank_row
+        self._options: dict = {}  # choice kind -> [(value, label)]
+
+        self._table = QTableWidget(0, len(columns))
+        self._table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self._table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self._table.itemChanged.connect(lambda _item: self.changed.emit())
+        self._add = QPushButton()
+        self._add.clicked.connect(lambda: self._insert(self._blank_row()))
+        self._delete = QPushButton()
+        self._delete.clicked.connect(self._delete_current)
+
         buttons = QHBoxLayout()
-        buttons.addWidget(self.btn_add)
-        buttons.addWidget(self.btn_delete)
-        buttons.addStretch(1)
+        buttons.addWidget(self._add)
+        buttons.addWidget(self._delete)
+        buttons.addStretch()
         layout = QVBoxLayout(self)
-        layout.addWidget(self.table)
+        layout.addWidget(self._table)
         layout.addLayout(buttons)
 
-    def retranslate(self, t: Translator) -> None:
-        self.table.setHorizontalHeaderLabels([t(c.header) for c in self._columns])
-        self.btn_add.setText(t("btn.add"))
-        self.btn_delete.setText(t("btn.delete"))
+    def set_labels(self, headers: list, add_text: str, delete_text: str) -> None:
+        self._table.setHorizontalHeaderLabels(headers)
+        self._add.setText(add_text)
+        self._delete.setText(delete_text)
 
-    # ---- data -------------------------------------------------------------
+    def set_options(self, kind: str, options: list) -> None:
+        self._options[kind] = options
+        for row in range(self._table.rowCount()):
+            for col, (_key, cell_kind) in enumerate(self._columns):
+                if cell_kind == kind:
+                    combo = self._table.cellWidget(row, col)
+                    self._fill(combo, kind, combo.currentData() or "")
+
     def rows(self) -> list:
-        return [{c.key: self._cell_text(r, i) for i, c in enumerate(self._columns)}
-                for r in range(self.table.rowCount())]
+        out = []
+        for row in range(self._table.rowCount()):
+            values = {}
+            for col, (key, kind) in enumerate(self._columns):
+                if kind in CHOICE_KINDS:
+                    values[key] = self._table.cellWidget(row, col).currentData() or ""
+                else:
+                    item = self._table.item(row, col)
+                    values[key] = item.text().strip() if item else ""
+            out.append(values)
+        return out
 
     def set_rows(self, rows: list) -> None:
-        self._loading = True
-        try:
-            self.table.setRowCount(0)
-            for row in rows:
-                self._append({c.key: _text(row.get(c.key)) for c in self._columns})
-        finally:
-            self._loading = False
+        with _silenced(self._table):
+            self._table.setRowCount(0)
+            for values in rows:
+                self._populate(self._table.rowCount(), values)
 
-    def add_row(self) -> None:
-        used = {r["id"] for r in self.rows()}
-        n = 1
-        while f"{self._prefix}{n}" in used:
-            n += 1
-        new_id = f"{self._prefix}{n}"
-        self._loading = True
-        try:
-            self._append({c.key: new_id if c.default == "@id" else c.default
-                          for c in self._columns} | {"id": new_id})
-        finally:
-            self._loading = False
+    # ---- internals -----------------------------------------------------------------
+    def _insert(self, values: dict) -> None:
+        with _silenced(self._table):
+            self._populate(self._table.rowCount(), values)
         self.changed.emit()
 
-    def delete_row(self) -> None:
-        row = self.table.currentRow()
+    def _delete_current(self) -> None:
+        row = self._table.currentRow()
         if row >= 0:
-            self.table.removeRow(row)
+            self._table.removeRow(row)
             self.changed.emit()
 
-    # ---- internals --------------------------------------------------------
-    def _append(self, values: dict) -> None:
-        row = self.table.rowCount()
-        self.table.insertRow(row)
-        for col, column in enumerate(self._columns):
-            value = values[column.key]
-            if column.choices:
+    def _populate(self, row: int, values: dict) -> None:
+        self._table.insertRow(row)
+        for col, (key, kind) in enumerate(self._columns):
+            value = _text(values.get(key))
+            if kind in CHOICE_KINDS:
                 combo = QComboBox()
-                combo.addItems(column.choices)
-                if value not in column.choices:
-                    combo.addItem(value)  # keep an invalid value visible; the validator reports it
-                combo.setCurrentText(value)
-                combo.currentTextChanged.connect(self._edited)
-                self.table.setCellWidget(row, col, combo)
+                self._fill(combo, kind, value)
+                combo.currentIndexChanged.connect(lambda _index: self.changed.emit())
+                self._table.setCellWidget(row, col, combo)
             else:
-                self.table.setItem(row, col, QTableWidgetItem(value))
+                self._table.setItem(row, col, QTableWidgetItem(value))
 
-    def _cell_text(self, row: int, col: int) -> str:
-        widget = self.table.cellWidget(row, col)
-        if isinstance(widget, QComboBox):
-            return widget.currentText()
-        item = self.table.item(row, col)
-        return item.text().strip() if item else ""
-
-    def _edited(self, *_args) -> None:
-        if not self._loading:
-            self.changed.emit()
+    def _fill(self, combo: QComboBox, kind: str, value: str) -> None:
+        """Fill the combo; an unknown current value stays visible (the validator flags it)."""
+        options = list(self._options.get(kind, []))
+        if value and all(v != value for v, _label in options):
+            options.insert(0, (value, value))
+        with _silenced(combo):
+            combo.clear()
+            for option_value, label in options:
+                combo.addItem(label, option_value)
+            combo.setCurrentIndex(max(combo.findData(value), 0))
 
 
 class InputEditorsWidget(QTabWidget):
-    """The five input tables; `data_changed` fires after any user edit."""
+    """The five input tables as tabs."""
 
     data_changed = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, translator, parent=None):
         super().__init__(parent)
-        self.tables = {}
-        for key, (prefix, columns) in SPECS.items():
-            editor = EditableTable(prefix, columns)
-            editor.changed.connect(self.data_changed)
-            self.tables[key] = editor
-            self.addTab(editor, key)
-        self.set_translator(Translator("en"))
+        self._t = translator
+        self._tables = {}
+        for name, (_prefix, columns) in SPECS.items():
+            table = EntityTable(columns, lambda n=name: self._blank_row(n))
+            table.changed.connect(lambda n=name: self._on_changed(n))
+            self._tables[name] = table
+            self.addTab(table, name)
+        self.retranslate(translator)
 
-    def set_translator(self, t: Translator) -> None:
-        for index, (key, editor) in enumerate(self.tables.items()):
-            self.setTabText(index, t(f"tab.{key}"))
-            editor.retranslate(t)
+    def data(self) -> dict:
+        return {name: table.rows() for name, table in self._tables.items()}
 
-    def to_dict(self) -> dict:
-        return {key: editor.rows() for key, editor in self.tables.items()}
+    def set_data(self, data: dict) -> None:
+        for name, table in self._tables.items():
+            table.set_rows(data.get(name) or [])
+        self._refresh_options()
 
-    def load(self, data: dict) -> None:
-        """Fill the tables without emitting `data_changed`."""
-        for key, editor in self.tables.items():
-            editor.set_rows(data.get(key) or [])
+    def retranslate(self, translator) -> None:
+        self._t = translator
+        for index, (name, table) in enumerate(self._tables.items()):
+            self.setTabText(index, translator(f"tab.{name}"))
+            table.set_labels([translator(f"col.{key}") for key, _kind in SPECS[name][1]],
+                             translator("ui.add_row"), translator("ui.delete"))
+        self._refresh_options()
+
+    # ---- internals -----------------------------------------------------------------
+    def _on_changed(self, name: str) -> None:
+        if name in ("points", "materials"):
+            self._refresh_options()
+        self.data_changed.emit()
+
+    def _ids(self, name: str) -> list:
+        return [(row["id"], row["id"]) for row in self._tables[name].rows() if row["id"]]
+
+    def _refresh_options(self) -> None:
+        options = {"points": self._ids("points"), "materials": self._ids("materials"),
+                   "kinds": [(key, self._t(f"support.{key}")) for key in SUPPORTS.keys()]}
+        for table in self._tables.values():
+            for kind, values in options.items():
+                table.set_options(kind, values)
+
+    def _first_id(self, name: str) -> str:
+        rows = self._tables[name].rows()
+        return rows[0]["id"] if rows else ""
+
+    def _blank_row(self, name: str) -> dict:
+        prefix = SPECS[name][0]
+        used = {row["id"] for row in self._tables[name].rows()}
+        n = len(used) + 1
+        while f"{prefix}{n}" in used:
+            n += 1
+        row_id = f"{prefix}{n}"
+        point, material = self._first_id("points"), self._first_id("materials")
+        extra = {
+            "points": {"x": "0", "y": "0"},
+            "members": {"start_point": point, "end_point": point, "material": material},
+            "materials": {"A": "0.001", "E": "200", "density": "7850"},
+            "loads": {"point": point, "Fx": "0", "Fy": "0"},
+            "supports": {"point": point, "type": "pin"},
+        }[name]
+        return {"id": row_id, "name": row_id, **extra}
