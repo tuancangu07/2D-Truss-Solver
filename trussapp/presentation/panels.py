@@ -1,48 +1,107 @@
-from typing import Dict, Tuple
-from PySide6.QtGui import QBrush, QColor
-from PySide6.QtWidgets import QGroupBox, QVBoxLayout, QTableWidget, QTableWidgetItem, QLabel, QHeaderView
+"""Result tables shown next to the drawing (renderer-independent, no Qt here).
 
-class ResultsPanelWidget(QGroupBox):
-    """Hiển thị kết quả phản lực liên kết và ứng lực dọc trong các thanh."""
+PanelPresenter turns (truss, analysis, selection) into plain `Table` objects. The
+web page and the desktop app both just display them.
+"""
+from __future__ import annotations
 
-    def __init__(self, parent=None):
-        super().__init__("Kết quả Phân tích Tính toán", parent)
-        layout = QVBoxLayout(self)
-        
-        self.tbl_reactions = QTableWidget(0, 3)
-        self.tbl_reactions.setHorizontalHeaderLabels(["Nút Gối Tựa", "Phản lực Rx (N)", "Phản lực Ry (N)"])
-        self.tbl_reactions.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        
-        self.tbl_forces = QTableWidget(0, 3)
-        self.tbl_forces.setHorizontalHeaderLabels(["Thanh", "Ứng lực N (N)", "Trạng thái"])
-        self.tbl_forces.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        
-        layout.addWidget(QLabel("<b>Phản lực liên kết tại các gối tựa:</b>"))
-        layout.addWidget(self.tbl_reactions)
-        layout.addWidget(QLabel("<b>Ứng lực dọc trong các thanh:</b>"))
-        layout.addWidget(self.tbl_forces)
+from dataclasses import asdict, dataclass, field
 
-    def display_results(self, reactions: Dict[str, Tuple[float, float]], forces: Dict[str, float]):
-        self.tbl_reactions.setRowCount(0)
-        for p_id, (rx, ry) in reactions.items():
-            r = self.tbl_reactions.rowCount()
-            self.tbl_reactions.insertRow(r)
-            self.tbl_reactions.setItem(r, 0, QTableWidgetItem(p_id))
-            self.tbl_reactions.setItem(r, 1, QTableWidgetItem(f"{rx:.2f}"))
-            self.tbl_reactions.setItem(r, 2, QTableWidgetItem(f"{ry:.2f}"))
+from ..core.domain import Truss
+from ..core.results import AnalysisResult, ForceVector
+from .i18n import Translator
+from .scene import fmt_number
+from .selection import Selection, ViewMode
 
-        self.tbl_forces.setRowCount(0)
-        for m_id, n_val in forces.items():
-            r = self.tbl_forces.rowCount()
-            self.tbl_forces.insertRow(r)
-            self.tbl_forces.setItem(r, 0, QTableWidgetItem(m_id))
-            self.tbl_forces.setItem(r, 1, QTableWidgetItem(f"{n_val:.2f}"))
-            
-            state_str = "Thanh 0"
-            if n_val > 1e-3: state_str = "Kéo (+)"
-            elif n_val < -1e-3: state_str = "Nén (-)"
-                
-            item = QTableWidgetItem(state_str)
-            if "Kéo" in state_str: item.setForeground(QBrush(QColor(200, 0, 0)))
-            elif "Nén" in state_str: item.setForeground(QBrush(QColor(0, 80, 200)))
-            self.tbl_forces.setItem(r, 2, item)
+
+@dataclass
+class Table:
+    key: str
+    title: str
+    columns: list
+    rows: list  # list of lists of strings
+    row_roles: list = field(default_factory=list)  # optional colour role per row
+    note: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def _angle(value: float | None) -> str:
+    return "—" if value is None else f"{fmt_number(value)}°"
+
+
+def _name(truss: Truss, point_id: str) -> str:
+    point = truss.point(point_id)
+    return point.name or point.id
+
+
+class PanelPresenter:
+    def present(self, truss: Truss, analysis: AnalysisResult, selection: Selection,
+                t: Translator) -> list:
+        if not analysis.solved:
+            return []
+        if selection.mode is ViewMode.JOINT:
+            return self._joint(analysis, selection.target_id, t)
+        if selection.mode is ViewMode.MEMBER:
+            return self._member(truss, analysis, selection.target_id, t)
+        return self._overview(truss, analysis, t)
+
+    # ---- overview ---------------------------------------------------------
+    def _overview(self, truss: Truss, analysis: AnalysisResult, t: Translator) -> list:
+        reactions = Table(
+            "reactions", t("panel.reactions"),
+            [t("col.support"), t("col.point"), t("col.component"), t("col.value"), t("col.angle")],
+            [[r.support_name, r.point_name, r.name, fmt_number(r.value), _angle(r.angle_deg)]
+             for r in analysis.reactions],
+            ["reaction"] * len(analysis.reactions))
+        members = Table(
+            "members", t("panel.members"),
+            [t("col.member"), t("col.ends"), t("col.length"), t("col.axial"), t("col.state")],
+            [[m.name, f"{_name(truss, m.start_point)}–{_name(truss, m.end_point)}",
+              fmt_number(m.length), fmt_number(m.force), t(f"state.{m.state.value}")]
+             for m in analysis.members],
+            [m.state.value for m in analysis.members])
+        return [reactions, members]
+
+    # ---- isolated joint ---------------------------------------------------
+    def _joint(self, analysis: AnalysisResult, joint_id: str, t: Translator) -> list:
+        view = analysis.joint_views[joint_id]
+
+        def role(f: ForceVector) -> str:
+            return f.state.value if f.state else f.kind.value
+
+        forces = Table(
+            "joint_forces", t("panel.joint_forces"),
+            [t("col.force"), t("col.kind"), t("col.fx"), t("col.fy"),
+             t("col.magnitude"), t("col.angle")],
+            [[f.name, t(f"kind.{f.kind.value}"), fmt_number(f.fx), fmt_number(f.fy),
+              fmt_number(f.magnitude), _angle(f.angle_deg)] for f in view.forces],
+            [role(f) for f in view.forces])
+        check = Table(
+            "equilibrium", t("panel.equilibrium"), [t("col.quantity"), t("col.value")],
+            [["ΣFx", fmt_number(view.sum_fx)], ["ΣFy", fmt_number(view.sum_fy)],
+             [t("col.state"), t("equilibrium.ok" if view.balanced else "equilibrium.fail")]],
+            [None, None, "zero" if view.balanced else "reaction"])
+        return [forces, check]
+
+    # ---- isolated member --------------------------------------------------
+    def _member(self, truss: Truss, analysis: AnalysisResult, member_id: str,
+                t: Translator) -> list:
+        view = analysis.member_views[member_id]
+        m = view.member
+        material = truss.material(m.material)
+        stress = m.force / material.area / 1e6 if material.area else 0.0
+        rows = [
+            [t("prop.ends"), f"{view.start_name}–{view.end_name}"],
+            [t("prop.length"), fmt_number(m.length)],
+            [t("prop.angle"), _angle(m.angle_deg)],
+            [t("prop.material"), material.name or material.id],
+            [t("prop.area"), f"{material.area:g}"],
+            [t("prop.modulus"), f"{material.modulus:g}"],
+            [t("prop.axial"), f"{fmt_number(m.force)} ({t(f'state.{m.state.value}')})"],
+            [t("prop.stress"), fmt_number(stress)],
+        ]
+        roles = [None] * (len(rows) - 2) + [m.state.value] * 2
+        return [Table("member_info", t("panel.member_info"),
+                      [t("col.property"), t("col.value")], rows, roles)]
