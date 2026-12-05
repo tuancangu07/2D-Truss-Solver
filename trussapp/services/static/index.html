@@ -40,7 +40,52 @@
         </div>
         <ul class="legend" id="legend"></ul>
       </div>
-      <div class="canvas-wrap"><svg id="canvas" role="img" aria-label="Truss drawing"></svg></div>
+
+      <div class="canvas-wrap">
+        <svg id="canvas" role="img" aria-label="Truss drawing"></svg>
+
+        <div id="connect-banner" class="connect-banner" hidden></div>
+
+        <div id="selection-bar" class="selection-bar" hidden>
+          <span id="sel-summary" class="sel-summary"></span>
+          <button id="btn-sel-copy" type="button"></button>
+          <button id="btn-sel-mirror-v" type="button"></button>
+          <button id="btn-sel-mirror-h" type="button"></button>
+          <button id="btn-sel-delete" type="button" class="danger"></button>
+          <button id="btn-sel-clear" type="button" title="ESC">✕</button>
+        </div>
+
+        <div class="canvas-hud" aria-label="Canvas controls">
+          <span id="hud-coords" class="hud-coords">X: 0.00  Y: 0.00</span>
+          <span class="hud-sep"></span>
+          <label class="hud-snap">
+            <span id="lbl-snap">Snap</span>
+            <select id="snap-step" aria-label="Grid snap step">
+              <option value="auto" selected>Auto (≤ 1)</option>
+              <option value="1">1</option>
+              <option value="0.5">0.5</option>
+              <option value="0.25">0.25</option>
+              <option value="0.2">0.2</option>
+              <option value="0.1">0.1</option>
+            </select>
+          </label>
+          <button id="btn-guides" type="button" class="toggle active" title="Smart Guides">Guides</button>
+          <label class="hud-snap">
+            <span id="lbl-polar">Polar</span>
+            <select id="polar-step" aria-label="Polar tracking angle">
+              <option value="15" selected>15°</option>
+              <option value="30">30°</option>
+              <option value="45">45°</option>
+              <option value="0">Off</option>
+            </select>
+          </label>
+          <span class="hud-sep"></span>
+          <button id="btn-zoom-out" type="button" title="Zoom out">−</button>
+          <span id="hud-zoom" class="hud-zoom">100%</span>
+          <button id="btn-zoom-in" type="button" title="Zoom in">+</button>
+          <button id="btn-zoom-fit" type="button" title="Reset view">Fit</button>
+        </div>
+      </div>
     </section>
 
     <section class="panel results" aria-label="Results">
@@ -49,6 +94,20 @@
       <div id="tables"></div>
     </section>
   </main>
+
+  <div id="ctx-menu" class="ctx-menu" role="menu" hidden></div>
+
+  <div id="modal-backdrop" class="modal-backdrop" hidden>
+    <form id="mini-modal" class="mini-modal" novalidate>
+      <h4 id="modal-title"></h4>
+      <div id="modal-fields" class="modal-fields"></div>
+      <div class="modal-actions">
+        <button id="modal-cancel" type="button"></button>
+        <button id="modal-ok" type="submit" class="primary"></button>
+      </div>
+    </form>
+  </div>
+
   <script src="/static/app.js"></script>
 </body>
 </html>
