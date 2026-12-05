@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import json
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
     QFrame, QHBoxLayout, QHeaderView, QLabel, QMainWindow, QMenu, QMessageBox,
-    QPushButton, QScrollArea, QSplitter, QTableWidget, QTableWidgetItem,
+    QPushButton, QScrollArea, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -22,24 +22,179 @@ from .editors import InputEditorsWidget
 BLANK_KEY = "__blank__"
 
 APP_QSS = """
-QMainWindow, QWidget#root { background: #f4f5f7; color: #1c2230; font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; }
-QFrame#topbar { background: #ffffff; border-bottom: 1px solid #dfe3ea; }
-QFrame.card { background: #ffffff; border: 1px solid #dfe3ea; border-radius: 10px; }
-QFrame#stage_bar { border-bottom: 1px solid #dfe3ea; background: transparent; }
-QFrame#hud_bar { background: rgba(255, 255, 255, 232); border: 1px solid #dfe3ea; border-radius: 8px; }
-QLabel#app_title { font-size: 15px; font-weight: 700; letter-spacing: 0.5px; color: #1c2230; }
-QLabel#app_caption { font-size: 12px; color: #667085; }
-QLabel.ctrl_label { font-size: 11px; color: #667085; }
-QPushButton { background: #ffffff; color: #1c2230; border: 1px solid #dfe3ea; border-radius: 6px; padding: 5px 10px; }
-QPushButton:hover { border-color: #1d4ed8; }
-QPushButton#primary_btn, QPushButton#back_btn { background: #1d4ed8; color: #ffffff; border-color: #1d4ed8; font-weight: 600; }
-QComboBox { background: #ffffff; color: #1c2230; border: 1px solid #dfe3ea; border-radius: 6px; padding: 4px 8px; }
-QTabWidget::pane { border: none; border-top: 1px solid #dfe3ea; }
-QTabBar::tab { background: transparent; color: #667085; padding: 6px 10px; border-radius: 6px; margin: 4px 2px; }
-QTabBar::tab:selected { background: #1d4ed8; color: #ffffff; font-weight: 600; }
-QTableWidget { border: none; gridline-color: #eef1f6; background: #ffffff; }
-QHeaderView::section { background: #ffffff; color: #667085; font-weight: 600; font-size: 11px; border: none; border-bottom: 1px solid #dfe3ea; padding: 4px; }
-QScrollArea { border: none; background: transparent; }
+QMainWindow, QWidget#root, QWidget#content_area {
+    background-color: #f4f5f7;
+    color: #1c2230;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    font-size: 13px;
+}
+QSplitter, QSplitter::handle {
+    background-color: #f4f5f7;
+}
+QFrame#topbar {
+    background-color: #ffffff;
+    border-bottom: 1px solid #dfe3ea;
+}
+QFrame.card {
+    background-color: #ffffff;
+    border: 1px solid #dfe3ea;
+    border-radius: 10px;
+}
+QFrame#stage_bar {
+    border-bottom: 1px solid #dfe3ea;
+    background-color: transparent;
+}
+QFrame#hud_bar {
+    background-color: rgba(255, 255, 255, 238);
+    border: 1px solid #dfe3ea;
+    border-radius: 8px;
+}
+QLabel {
+    color: #1c2230;
+    background-color: transparent;
+}
+QLabel#app_title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    color: #1c2230;
+}
+QLabel#app_caption {
+    font-size: 12px;
+    color: #667085;
+}
+QLabel.ctrl_label {
+    font-size: 11px;
+    color: #667085;
+}
+QPushButton {
+    background-color: #ffffff;
+    color: #1c2230;
+    border: 1px solid #dfe3ea;
+    border-radius: 6px;
+    padding: 5px 10px;
+}
+QPushButton:hover {
+    border-color: #1d4ed8;
+}
+QPushButton#back_btn {
+    background-color: #1d4ed8;
+    color: #ffffff;
+    border-color: #1d4ed8;
+    font-weight: 600;
+}
+QPushButton#guides_btn:checked {
+    background-color: #ffe4e6;
+    border-color: #e11d48;
+    color: #e11d48;
+    font-weight: 600;
+}
+QComboBox {
+    background-color: #ffffff;
+    color: #1c2230;
+    border: 1px solid #dfe3ea;
+    border-radius: 6px;
+    padding: 4px 8px;
+}
+QComboBox:hover {
+    border-color: #1d4ed8;
+}
+QComboBox QAbstractItemView {
+    background-color: #ffffff;
+    color: #1c2230;
+    border: 1px solid #dfe3ea;
+    selection-background-color: #1d4ed8;
+    selection-color: #ffffff;
+    outline: 0;
+}
+QComboBox QAbstractItemView::item {
+    background-color: #ffffff;
+    color: #1c2230;
+    padding: 4px 8px;
+    min-height: 22px;
+}
+QComboBox QAbstractItemView::item:selected,
+QComboBox QAbstractItemView::item:hover {
+    background-color: #1d4ed8;
+    color: #ffffff;
+}
+QTabWidget::pane {
+    border: none;
+    border-top: 1px solid #dfe3ea;
+    background-color: #ffffff;
+}
+QTabBar::tab {
+    background-color: transparent;
+    color: #667085;
+    padding: 5px 8px;
+    border-radius: 6px;
+    margin: 4px 2px;
+    font-size: 12px;
+}
+QTabBar::tab:selected {
+    background-color: #1d4ed8;
+    color: #ffffff;
+    font-weight: 600;
+}
+QTableWidget {
+    background-color: #ffffff;
+    color: #1c2230;
+    border: none;
+    gridline-color: #eef1f6;
+    selection-background-color: #dbeafe;
+    selection-color: #1c2230;
+}
+QTableWidget::item {
+    background-color: #ffffff;
+    color: #1c2230;
+    padding: 2px 4px;
+}
+QTableWidget::item:selected {
+    background-color: #dbeafe;
+    color: #1c2230;
+}
+QLineEdit {
+    background-color: #ffffff;
+    color: #1c2230;
+    border: 1px solid #1d4ed8;
+    padding: 1px 4px;
+}
+QHeaderView::section {
+    background-color: #ffffff;
+    color: #667085;
+    font-weight: 600;
+    font-size: 11px;
+    border: none;
+    border-bottom: 1px solid #dfe3ea;
+    padding: 4px;
+}
+QTableCornerButton::section {
+    background-color: #ffffff;
+    border: none;
+    border-bottom: 1px solid #dfe3ea;
+}
+QScrollArea, QWidget#results_body {
+    background-color: #ffffff;
+    border: none;
+}
+QMenu {
+    background-color: #ffffff;
+    color: #1c2230;
+    border: 1px solid #dfe3ea;
+    padding: 4px;
+}
+QMenu::item {
+    padding: 5px 16px;
+    border-radius: 4px;
+}
+QMenu::item:selected {
+    background-color: #eff6ff;
+    color: #1d4ed8;
+}
+QDialog {
+    background-color: #ffffff;
+    color: #1c2230;
+}
 """
 
 STATUS_STYLE = {
@@ -65,7 +220,9 @@ class ResultsView(QScrollArea):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWidgetResizable(True)
-        self._body = QWidget()
+        self.setFrameShape(QFrame.NoFrame)
+        self.viewport().setStyleSheet("background-color: #ffffff;")
+        self._body = QWidget(objectName="results_body")
         self._layout = QVBoxLayout(self._body)
         self._layout.setAlignment(Qt.AlignTop)
         self._layout.setContentsMargins(12, 12, 12, 12)
@@ -91,18 +248,24 @@ class ResultsView(QScrollArea):
 
     def _add_table(self, table: Table) -> None:
         title = QLabel(table.title)
-        title.setStyleSheet("font-weight:700; font-size:13px; margin-top:12px; margin-bottom:2px;")
+        title.setStyleSheet("font-weight:700; font-size:13px; color:#1c2230; margin-top:12px; margin-bottom:2px;")
         grid = QTableWidget(len(table.rows), len(table.columns))
         grid.setEditTriggers(QTableWidget.NoEditTriggers)
-        grid.setShowGrid(False)
+        grid.setSelectionMode(QTableWidget.NoSelection)
+        grid.setFocusPolicy(Qt.NoFocus)
+        grid.setShowGrid(True)
         if any(table.columns):
             grid.setHorizontalHeaderLabels(table.columns)
         else:
             grid.horizontalHeader().hide()
         grid.verticalHeader().hide()
         for r, row in enumerate(table.rows):
+            grid.setRowHeight(r, 24)
             for c, value in enumerate(row):
-                grid.setItem(r, c, QTableWidgetItem(value))
+                item = QTableWidgetItem(value)
+                item.setForeground(QColor("#1c2230"))
+                item.setBackground(QColor("#ffffff"))
+                grid.setItem(r, c, item)
         grid.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         grid.horizontalHeader().setStretchLastSection(True)
         header = grid.horizontalHeader().height() if any(table.columns) else 0
@@ -120,7 +283,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.controller = AppController()
-        self.resize(1400, 820)
+        self.resize(1420, 820)
         self.setStyleSheet(APP_QSS)
 
         root = QWidget(objectName="root")
@@ -128,11 +291,9 @@ class MainWindow(QMainWindow):
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
-        # ---- Topbar ------------------------------------------------------------
         root_layout.addWidget(self._build_topbar())
 
-        # ---- Main 3-panel layout -----------------------------------------------
-        content = QWidget()
+        content = QWidget(objectName="content_area")
         content_layout = QVBoxLayout(content)
         content_layout.setContentsMargins(12, 12, 12, 12)
 
@@ -140,8 +301,12 @@ class MainWindow(QMainWindow):
         left_card = QFrame()
         left_card.setProperty("class", "card")
         left_layout = QVBoxLayout(left_card)
-        left_layout.setContentsMargins(4, 4, 4, 4)
+        left_layout.setContentsMargins(6, 6, 6, 6)
         self.editors = InputEditorsWidget(self.controller.t)
+        self.editors.tabBar().setUsesScrollButtons(False)
+        for page in self.editors._pages.values():
+            page.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+            page.table.verticalHeader().setDefaultSectionSize(25)
         left_layout.addWidget(self.editors)
 
         # Center card: Stage
@@ -153,6 +318,7 @@ class MainWindow(QMainWindow):
         center_layout.addWidget(self._build_stage_bar())
 
         self.canvas = SceneCanvas()
+        self.canvas.installEventFilter(self)
         center_layout.addWidget(self.canvas, 1)
         self._build_hud()
 
@@ -168,12 +334,12 @@ class MainWindow(QMainWindow):
         splitter.setHandleWidth(10)
         for card in (left_card, center_card, right_card):
             splitter.addWidget(card)
-        splitter.setSizes([320, 680, 400])
+        splitter.setSizes([360, 660, 400])
         content_layout.addWidget(splitter)
         root_layout.addWidget(content, 1)
         self.setCentralWidget(root)
 
-        # ---- Signals -----------------------------------------------------------
+        # Signals
         self.editors.data_changed.connect(lambda: self.controller.load_dict(self.editors.to_dict()))
         self.canvas.selected.connect(self.controller.select)
         self.canvas.pointer_moved.connect(self._update_coords)
@@ -248,7 +414,7 @@ class MainWindow(QMainWindow):
         title_col = QVBoxLayout()
         title_col.setSpacing(1)
         self.title_label = QLabel()
-        self.title_label.setStyleSheet("font-weight:700; font-size:14px;")
+        self.title_label.setStyleSheet("font-weight:700; font-size:14px; color:#1c2230;")
         self.hint_label = QLabel()
         self.hint_label.setStyleSheet("color:#667085; font-size:12px;")
         title_col.addWidget(self.title_label)
@@ -278,15 +444,21 @@ class MainWindow(QMainWindow):
 
     def _build_hud(self) -> None:
         self.hud = QFrame(self.canvas, objectName="hud_bar")
+        self.hud.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         layout = QHBoxLayout(self.hud)
         layout.setContentsMargins(8, 4, 8, 4)
         layout.setSpacing(6)
 
         self.hud_coords = QLabel("X: 0.00  Y: 0.00")
-        self.hud_coords.setStyleSheet("font-family: Consolas, monospace; min-width: 120px;")
+        self.hud_coords.setStyleSheet("font-family: Consolas, monospace; font-size: 12px; color: #1c2230; min-width: 112px;")
         layout.addWidget(self.hud_coords)
 
+        self.snap_lbl = QLabel("Snap")
+        self.snap_lbl.setStyleSheet("font-size: 12px; color: #667085;")
+        layout.addWidget(self.snap_lbl)
+
         self.snap_box = QComboBox()
+        self.snap_box.setStyleSheet("padding: 2px 6px; font-size: 12px;")
         for label, val in (("Auto (≤ 1)", None), ("1", 1.0), ("0.5", 0.5), ("0.25", 0.25), ("0.1", 0.1)):
             self.snap_box.addItem(label, val)
         self.snap_box.currentIndexChanged.connect(
@@ -294,23 +466,46 @@ class MainWindow(QMainWindow):
         )
         layout.addWidget(self.snap_box)
 
+        self.guides_btn = QPushButton("Guides", objectName="guides_btn")
+        self.guides_btn.setCheckable(True)
+        self.guides_btn.setChecked(True)
+        self.guides_btn.setStyleSheet("padding: 2px 8px; font-size: 12px;")
+        self.guides_btn.toggled.connect(self.canvas.set_guides_enabled)
+        layout.addWidget(self.guides_btn)
+
+        self.polar_lbl = QLabel("Polar")
+        self.polar_lbl.setStyleSheet("font-size: 12px; color: #667085;")
+        layout.addWidget(self.polar_lbl)
+
+        self.polar_box = QComboBox()
+        self.polar_box.setStyleSheet("padding: 2px 6px; font-size: 12px;")
+        for label, deg in (("15°", 15), ("30°", 30), ("45°", 45), ("Off", 0)):
+            self.polar_box.addItem(label, deg)
+        self.polar_box.currentIndexChanged.connect(
+            lambda: self.canvas.set_polar_step(self.polar_box.currentData())
+        )
+        layout.addWidget(self.polar_box)
+
         btn_out = QPushButton("−")
         self.hud_zoom = QLabel("100%")
-        self.hud_zoom.setStyleSheet("min-width:38px; color:#667085;")
+        self.hud_zoom.setStyleSheet("min-width: 38px; font-size: 12px; color: #667085;")
         self.hud_zoom.setAlignment(Qt.AlignCenter)
         btn_in = QPushButton("+")
         btn_fit = QPushButton("Fit")
+        for b in (btn_out, btn_in, btn_fit):
+            b.setStyleSheet("padding: 2px 7px; font-size: 12px;")
         btn_out.clicked.connect(lambda: self.canvas.zoom_by(0.8))
         btn_in.clicked.connect(lambda: self.canvas.zoom_by(1.25))
         btn_fit.clicked.connect(self.canvas.fit_bounds)
 
         for w in (btn_out, self.hud_zoom, btn_in, btn_fit):
             layout.addWidget(w)
-        self.hud.adjustSize()
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
         self._position_hud()
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.canvas and event.type() == QEvent.Resize:
+            self._position_hud()
+        return super().eventFilter(obj, event)
 
     def _position_hud(self) -> None:
         if hasattr(self, "hud"):
@@ -320,6 +515,7 @@ class MainWindow(QMainWindow):
     # ---- i18n ------------------------------------------------------------------
     def _retranslate(self) -> None:
         t = self.controller.t
+        vi = self.controller.lang == "vi"
         self.setWindowTitle(t("app.title"))
         self.app_title.setText(t("app.title"))
         self.app_caption.setText(t("app.caption"))
@@ -329,15 +525,17 @@ class MainWindow(QMainWindow):
         self.open_btn.setText(t("ui.open"))
         self.save_btn.setText(t("ui.save"))
         self.back_button.setText(t("ui.back"))
+        self.snap_lbl.setText("Lưới" if vi else "Snap")
+        self.guides_btn.setText("Gióng" if vi else "Guides")
+        self.polar_lbl.setText("Góc" if vi else "Polar")
         for key, lbl in self.legend_labels.items():
             lbl.setText(t(f"ui.legend_{key}"))
         for i in range(self.template_box.count()):
             key = self.template_box.itemData(i)
-            text = "Mặt phẳng trống" if key == BLANK_KEY and self.controller.lang == "vi" else (
-                "Blank space" if key == BLANK_KEY else t(f"template.{key}")
-            )
+            text = ("Mặt phẳng trống" if vi else "Blank space") if key == BLANK_KEY else t(f"template.{key}")
             self.template_box.setItemText(i, text)
         self.editors.retranslate(t)
+        self._position_hud()
 
     # ---- actions ---------------------------------------------------------------
     def _load_template(self) -> None:
@@ -362,6 +560,7 @@ class MainWindow(QMainWindow):
 
     def _update_coords(self, wx: float, wy: float) -> None:
         self.hud_coords.setText(f"X: {wx:.2f}  Y: {wy:.2f}")
+        self._position_hud()
 
     def _open_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "", "", "JSON (*.json)")
