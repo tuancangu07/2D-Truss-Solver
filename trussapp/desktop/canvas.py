@@ -42,11 +42,11 @@ def _snap_val(v: float, step: float) -> float:
 
 
 class SceneCanvas(QGraphicsView):
-    selected = Signal(str, str)               # kind ("joint" | "member"), id
-    pointer_moved = Signal(float, float)      # world x, y (snapped)
-    zoom_changed = Signal(int)                # percentage
-    context_requested = Signal(dict, object)  # hit dict, global QPoint
-    connect_picked = Signal(str, float, float, object)  # from_id, wx, wy, snap_node_id
+    selected = Signal(str, str)
+    pointer_moved = Signal(float, float)
+    zoom_changed = Signal(int)
+    context_requested = Signal(dict, object)
+    connect_picked = Signal(str, float, float, object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -55,6 +55,7 @@ class SceneCanvas(QGraphicsView):
         self.setRenderHint(QPainter.Antialiasing)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setFrameShape(QGraphicsView.NoFrame)
         self.setBackgroundBrush(QBrush(QColor("#ffffff")))
         self.setMouseTracking(True)
         self.setCursor(Qt.CrossCursor)
@@ -63,21 +64,22 @@ class SceneCanvas(QGraphicsView):
         self._dots: list = []   # (kind, id, sx, sy, r, wx, wy)
         self._lines: list = []  # (kind, id, x1, y1, x2, y2)
 
-        # Camera state
         self._scale = 50.0
         self._base_scale = 50.0
         self._tx = 0.0
         self._ty = 0.0
         self._has_camera = False
         self._fixed_snap: float | None = None
+        self._guides_enabled = True
+        self._polar_step = 15
 
-        # Interaction state
         self._panning = False
         self._space_down = False
         self._pan_start = QPointF()
         self._pointer_world: tuple[float, float] | None = None
         self._snap_node_id: str | None = None
         self._connect_from: tuple[str, float, float] | None = None
+        self._active_guides: list = []
 
     # ---- coordinate transforms -------------------------------------------------
     def sx(self, x: float) -> float:
@@ -107,6 +109,16 @@ class SceneCanvas(QGraphicsView):
         self._fixed_snap = step
         self._redraw()
 
+    def set_guides_enabled(self, enabled: bool) -> None:
+        self._guides_enabled = enabled
+        if not enabled:
+            self._active_guides = []
+        self._redraw()
+
+    def set_polar_step(self, deg: int) -> None:
+        self._polar_step = max(0, int(deg))
+        self._redraw()
+
     def start_connect_mode(self, point_id: str, x: float, y: float) -> None:
         self._connect_from = (point_id, x, y)
         self._redraw()
@@ -114,6 +126,7 @@ class SceneCanvas(QGraphicsView):
     def cancel_connect_mode(self) -> None:
         if self._connect_from is not None:
             self._connect_from = None
+            self._active_guides = []
             self._redraw()
 
     # ---- public camera API -----------------------------------------------------
@@ -211,6 +224,7 @@ class SceneCanvas(QGraphicsView):
                 wx, wy, node_id = self._snap_pointer(pos.x(), pos.y())
                 from_id = self._connect_from[0]
                 self._connect_from = None
+                self._active_guides = []
                 self.connect_picked.emit(from_id, wx, wy, node_id)
                 return
             hit = self._pick(pos.x(), pos.y())
@@ -252,16 +266,70 @@ class SceneCanvas(QGraphicsView):
     def leaveEvent(self, event) -> None:
         self._pointer_world = None
         self._snap_node_id = None
+        self._active_guides = []
         self._redraw()
         super().leaveEvent(event)
 
     # ---- picking & snapping ----------------------------------------------------
     def _snap_pointer(self, mx: float, my: float) -> tuple[float, float, str | None]:
+        self._active_guides = []
         for _, ref_id, cx, cy, _, wx, wy in self._dots:
             if math.hypot(mx - cx, my - cy) <= CLICK_DOT:
+                if self._guides_enabled:
+                    self._collect_guides(wx, wy, skip_id=ref_id)
                 return wx, wy, ref_id
+
         step = self.get_snap_step()
-        return _snap_val(self.wx(mx), step), _snap_val(self.wy(my), step), None
+        raw_wx, raw_wy = self.wx(mx), self.wy(my)
+        wx, wy = _snap_val(raw_wx, step), _snap_val(raw_wy, step)
+        tol_world = 8.0 / max(self._scale, 1e-6)
+
+        if self._guides_enabled:
+            best_dx, align_x = tol_world, None
+            best_dy, align_y = tol_world, None
+            for _, _, _, _, _, px, py in self._dots:
+                if abs(raw_wx - px) <= best_dx:
+                    best_dx, align_x = abs(raw_wx - px), px
+                if abs(raw_wy - py) <= best_dy:
+                    best_dy, align_y = abs(raw_wy - py), py
+
+            if self._connect_from is not None and self._polar_step > 0:
+                _, ox, oy = self._connect_from
+                dist = math.hypot(raw_wx - ox, raw_wy - oy)
+                if dist > 1e-4:
+                    raw_deg = math.degrees(math.atan2(raw_wy - oy, raw_wx - ox))
+                    snap_deg = round(raw_deg / self._polar_step) * self._polar_step
+                    rad = math.radians(snap_deg)
+                    ux, uy = math.cos(rad), math.sin(rad)
+                    proj_t = (raw_wx - ox) * ux + (raw_wy - oy) * uy
+                    perp = math.hypot(raw_wx - (ox + proj_t * ux), raw_wy - (oy + proj_t * uy))
+                    if perp <= tol_world and proj_t > 0:
+                        length = max(step, _snap_val(proj_t, step))
+                        wx = round(ox + ux * length, 6)
+                        wy = round(oy + uy * length, 6)
+                        self._active_guides.append(("polar", ox, oy, wx, wy, snap_deg % 360, length))
+                        return wx, wy, None
+
+            if align_x is not None:
+                wx = align_x
+            if align_y is not None:
+                wy = align_y
+            self._collect_guides(wx, wy, force_v=align_x is not None, force_h=align_y is not None)
+
+        return wx, wy, None
+
+    def _collect_guides(self, wx: float, wy: float, skip_id: str | None = None,
+                        force_v: bool = True, force_h: bool = True) -> None:
+        if force_v:
+            v_anchors = [(px, py) for _, pid, _, _, _, px, py in self._dots
+                         if pid != skip_id and abs(px - wx) < 1e-6]
+            if v_anchors:
+                self._active_guides.append(("v", wx, wy, v_anchors))
+        if force_h:
+            h_anchors = [(px, py) for _, pid, _, _, _, px, py in self._dots
+                         if pid != skip_id and abs(py - wy) < 1e-6]
+            if h_anchors:
+                self._active_guides.append(("h", wx, wy, h_anchors))
 
     def _pick(self, x: float, y: float):
         best, best_d = None, CLICK_DOT
@@ -306,7 +374,7 @@ class SceneCanvas(QGraphicsView):
             getattr(self, f"_draw_{item.type}")(item, self.sx, self.sy)
 
         if self.is_overview():
-            self._draw_overlay()
+            self._draw_overlay(width, height)
 
     def _draw_dynamic_grid(self, w: int, h: int) -> None:
         xmin, xmax = self.wx(0), self.wx(w)
@@ -318,7 +386,6 @@ class SceneCanvas(QGraphicsView):
                 major = s
                 break
 
-        # Minor grid
         if snap * self._scale >= 12 and snap < major:
             pen_minor = QPen(_color("grid"), 1)
             x = math.floor(xmin / snap) * snap
@@ -336,7 +403,6 @@ class SceneCanvas(QGraphicsView):
                 y += snap
                 n += 1
 
-        # Major grid & ticks
         pen_major = QPen(_color("grid_major"), 1)
         tick_font = QFont()
         tick_font.setPixelSize(11)
@@ -370,7 +436,6 @@ class SceneCanvas(QGraphicsView):
             y += major
             n += 1
 
-        # Axes
         pen_axis = QPen(_color("axis"), 1.6)
         ax0, ay0 = self.sx(0), self.sy(0)
         if 0 <= ax0 <= w:
@@ -378,7 +443,42 @@ class SceneCanvas(QGraphicsView):
         if 0 <= ay0 <= h:
             self._canvas.addLine(0, ay0, w, ay0, pen_axis)
 
-    def _draw_overlay(self) -> None:
+    def _draw_overlay(self, w: int, h: int) -> None:
+        tag_font = QFont()
+        tag_font.setPixelSize(11)
+        tag_font.setBold(True)
+
+        for g in self._active_guides:
+            if g[0] == "v":
+                _, wx, wy, anchors = g
+                px = self.sx(wx)
+                pen = QPen(QColor("#e11d48"), 1.3, Qt.DashLine)
+                self._canvas.addLine(px, 0, px, h, pen)
+                for ax, ay in anchors:
+                    self._canvas.addEllipse(self.sx(ax) - 5, self.sy(ay) - 5, 10, 10,
+                                            QPen(QColor("#e11d48"), 2), QBrush(QColor("#ffffff")))
+                lbl = self._canvas.addSimpleText(f"X = {wx:g}", tag_font)
+                lbl.setBrush(QBrush(QColor("#e11d48")))
+                lbl.setPos(px + 6, max(16.0, min(h - 54.0, self.sy(wy) - 20)))
+            elif g[0] == "h":
+                _, wx, wy, anchors = g
+                py = self.sy(wy)
+                pen = QPen(QColor("#e11d48"), 1.3, Qt.DashLine)
+                self._canvas.addLine(0, py, w, py, pen)
+                for ax, ay in anchors:
+                    self._canvas.addEllipse(self.sx(ax) - 5, self.sy(ay) - 5, 10, 10,
+                                            QPen(QColor("#e11d48"), 2), QBrush(QColor("#ffffff")))
+                lbl = self._canvas.addSimpleText(f"Y = {wy:g}", tag_font)
+                lbl.setBrush(QBrush(QColor("#e11d48")))
+                lbl.setPos(max(14.0, min(w - 86.0, self.sx(wx) + 10)), py - 18)
+            elif g[0] == "polar":
+                _, ox, oy, wx, wy, deg, length = g
+                pen = QPen(QColor("#d97706"), 1.4, Qt.DashLine)
+                self._canvas.addLine(self.sx(ox), self.sy(oy), self.sx(wx), self.sy(wy), pen)
+                lbl = self._canvas.addSimpleText(f"{deg:g}° · L={length:g}", tag_font)
+                lbl.setBrush(QBrush(QColor("#d97706")))
+                lbl.setPos(self.sx(wx) + 10, self.sy(wy) - 20)
+
         if not self._pointer_world:
             return
         px, py = self.sx(self._pointer_world[0]), self.sy(self._pointer_world[1])
