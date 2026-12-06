@@ -9,7 +9,6 @@ from PySide6.QtWidgets import QGraphicsPathItem, QGraphicsScene, QGraphicsView
 
 from ..presentation.scene import Scene
 
-# Dark-mode palette matching style.css
 CANVAS_BG = "#171c26"
 INK = "#e6e9ef"
 ACCENT = "#6ea0ff"
@@ -17,7 +16,6 @@ GUIDE_COLOR = "#fb7185"
 CROSSING_COLOR = "#2dd4bf"
 POLAR_COLOR = "#fbbf24"
 POLAR_LOCKED_COLOR = "#34d399"
-LOAD_COLOR = "#ff79d0"
 
 ROLE_COLORS = {
     "member": "#cfd6e4",
@@ -187,13 +185,13 @@ def create_point_by_angle(origin: tuple[float, float], angle_deg: float, length:
 
 
 class SceneCanvas(QGraphicsView):
-    selected = Signal(str, str)                     # kind ("joint" | "member"), id
-    pointer_moved = Signal(float, float, float)     # world x, y (snapped), snap_step
-    zoom_changed = Signal(int)                      # percentage
-    context_requested = Signal(dict, object)        # hit dict, global QPoint
-    nodes_moved = Signal(list)                      # list of (id, new_x, new_y)
-    selection_changed = Signal(set, set)            # node_ids, member_ids
-    tool_picked = Signal(dict, dict)                # tool_mode dict, pointer dict
+    selected = Signal(str, str)
+    pointer_moved = Signal(float, float, float)
+    zoom_changed = Signal(int)
+    context_requested = Signal(dict, object)
+    nodes_moved = Signal(list)
+    selection_changed = Signal(set, set)
+    tool_picked = Signal(dict, dict)
     tool_cancelled = Signal()
     resized = Signal()
 
@@ -210,12 +208,11 @@ class SceneCanvas(QGraphicsView):
         self.setCursor(Qt.CrossCursor)
 
         self._scene: Scene | None = None
-        self._points: list[dict] = []   # {"id", "name", "x", "y"}
-        self._members: list[dict] = []  # {"id", "start_point", "end_point", ...}
-        self._dots: list[tuple] = []    # (kind, id, sx, sy, r, wx, wy)
-        self._lines: list[tuple] = []   # (kind, id, x1, y1, x2, y2)
+        self._points: list[dict] = []
+        self._members: list[dict] = []
+        self._dots: list[tuple] = []
+        self._lines: list[tuple] = []
 
-        # Camera state
         self._scale = 50.0
         self._base_scale = 50.0
         self._tx = 0.0
@@ -224,18 +221,15 @@ class SceneCanvas(QGraphicsView):
         self._last_w = 0
         self._last_h = 0
 
-        # CAD settings
         self._fixed_snap: float | None = None
         self.guides_enabled = True
         self.polar_step = 15.0
         self._smart_guides: list[dict] = []
 
-        # Selection & tools
         self.selected_nodes: set[str] = set()
         self.selected_members: set[str] = set()
         self.tool_mode: dict | None = None
 
-        # Pointer / gesture state
         self._pointer: dict | None = None
         self._space_down = False
         self._pan_state: dict | None = None
@@ -243,7 +237,6 @@ class SceneCanvas(QGraphicsView):
         self._drag_state: dict | None = None
         self._suppress_click = False
 
-    # ---- coordinate transforms -------------------------------------------------
     def sx(self, x: float) -> float:
         return self._tx + x * self._scale
 
@@ -283,7 +276,6 @@ class SceneCanvas(QGraphicsView):
             self._update_pointer(self._pointer["mx"], self._pointer["my"])
         self._redraw()
 
-    # ---- model & selection sync ------------------------------------------------
     def set_model_data(self, points: list[dict], members: list[dict]) -> None:
         self._points = [p for p in (points or []) if p.get("x") is not None and p.get("y") is not None]
         self._members = list(members or [])
@@ -316,7 +308,6 @@ class SceneCanvas(QGraphicsView):
             self._update_pointer(self._pointer["mx"], self._pointer["my"])
         self._redraw()
 
-    # ---- public camera API -----------------------------------------------------
     def show_scene(self, scene: Scene, fit: bool = False) -> None:
         mode_changed = self._scene is None or self._scene.mode != scene.mode
         self._scene = scene
@@ -385,7 +376,6 @@ class SceneCanvas(QGraphicsView):
             self._update_pointer(mx, my)
         self._redraw()
 
-    # ---- events ----------------------------------------------------------------
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         w = max(self.viewport().width(), 1)
@@ -605,7 +595,6 @@ class SceneCanvas(QGraphicsView):
             self._redraw()
         super().leaveEvent(event)
 
-    # ---- picking, snapping & guides --------------------------------------------
     def _find_point_at(self, mx: float, my: float, radius: float = CLICK_DOT, exclude_ids: set[str] | None = None) -> dict | None:
         best, best_d = None, radius
         for p in self._points:
@@ -897,7 +886,6 @@ class SceneCanvas(QGraphicsView):
                 major = s
                 break
 
-        # Minor grid
         if snap * self._scale >= 12 and snap < major:
             pen_minor = QPen(_color("grid"), 1)
             x = math.floor(xmin / snap) * snap
@@ -915,7 +903,6 @@ class SceneCanvas(QGraphicsView):
                 y += snap
                 n += 1
 
-        # Major grid & ticks
         pen_major = QPen(_color("grid_major"), 1)
         tick_font = QFont()
         tick_font.setPixelSize(11)
@@ -950,7 +937,6 @@ class SceneCanvas(QGraphicsView):
             y += major
             n += 1
 
-        # Axes
         pen_axis = QPen(_color("axis"), 1.6)
         ax0, ay0 = self.sx(0), self.sy(0)
         if 0 <= ax0 <= w:
@@ -966,7 +952,6 @@ class SceneCanvas(QGraphicsView):
         pt_map = {p["id"]: p for p in self._points}
         accent = QColor(ACCENT)
 
-        # Selection highlights
         if self.selected_members:
             sel_mb_color = QColor(accent)
             sel_mb_color.setAlphaF(0.34)
@@ -990,7 +975,6 @@ class SceneCanvas(QGraphicsView):
                     cx, cy = self.sx(p["x"]), self.sy(p["y"])
                     self._canvas.addEllipse(cx - 10.5, cy - 10.5, 21.0, 21.0, pen_nd, QBrush(sel_fill))
 
-        # Smart guides & polar angle rays
         if self._smart_guides:
             guide_col = QColor(GUIDE_COLOR)
             pen_guide = QPen(guide_col, 1.35, Qt.DashLine)
@@ -1008,7 +992,7 @@ class SceneCanvas(QGraphicsView):
                         ax, ay = self.sx(a["x"]), self.sy(a["y"])
                         self._canvas.addEllipse(ax - 5.5, ay - 5.5, 11.0, 11.0, pen_anchor, brush_panel)
                     ty = max(24.0, min(h - 54.0, self.sy(g["target"][1]) - 14.0))
-                    self._draw_tag(f"X = {fmt_num(g['val'], 3)}", x + 7.0, ty, guide_col, tag_font)
+                    self._draw_outlined_text(f"X = {fmt_num(g['val'], 3)}", x + 7.0, ty, guide_col, tag_font, 3.0)
                 elif g["axis"] == "h":
                     y = self.sy(g["val"])
                     self._canvas.addLine(0, y, w, y, pen_guide)
@@ -1016,7 +1000,7 @@ class SceneCanvas(QGraphicsView):
                         ax, ay = self.sx(a["x"]), self.sy(a["y"])
                         self._canvas.addEllipse(ax - 5.5, ay - 5.5, 11.0, 11.0, pen_anchor, brush_panel)
                     tx = max(14.0, min(w - 86.0, self.sx(g["target"][0]) + 12.0))
-                    self._draw_tag(f"Y = {fmt_num(g['val'], 3)}", tx, y - 7.0, guide_col, tag_font)
+                    self._draw_outlined_text(f"Y = {fmt_num(g['val'], 3)}", tx, y - 7.0, guide_col, tag_font, 3.0)
                 elif g["axis"] == "angle":
                     ox, oy = g["origin"]
                     p2 = (ox + math.cos(g["angle_rad"]), oy + math.sin(g["angle_rad"]))
@@ -1031,9 +1015,8 @@ class SceneCanvas(QGraphicsView):
                         self._canvas.addEllipse(tx - 7.5, ty - 7.5, 15.0, 15.0, QPen(QColor(POLAR_LOCKED_COLOR), 2.0), QBrush(inter_fill))
                     lx = max(14.0, min(w - 120.0, self.sx(g["target"][0]) + 12.0))
                     ly = max(24.0, min(h - 44.0, self.sy(g["target"][1]) - 14.0))
-                    self._draw_tag(f"{fmt_num(g['angle_deg'], 1)}° · L={fmt_num(g['length'], 2)}", lx, ly, p_col, tag_font)
+                    self._draw_outlined_text(f"{fmt_num(g['angle_deg'], 1)}° · L={fmt_num(g['length'], 2)}", lx, ly, p_col, tag_font, 3.0)
 
-        # Drag preview
         if self._drag_state and self._drag_state["moved"]:
             moving_ids = self._drag_state["moving_ids"]
             origins = self._drag_state["origins"]
@@ -1060,7 +1043,6 @@ class SceneCanvas(QGraphicsView):
                     self._canvas.addEllipse(cx - 6.5, cy - 6.5, 13.0, 13.0, QPen(QColor(CANVAS_BG), 2.0), QBrush(accent))
             return
 
-        # Window / Crossing box selection
         if self._box_select and self._box_select["moved"]:
             x1, y1, x2, y2 = self._box_select["x1"], self._box_select["y1"], self._box_select["x2"], self._box_select["y2"]
             is_window = x2 >= x1
@@ -1076,7 +1058,6 @@ class SceneCanvas(QGraphicsView):
 
         px, py = self.sx(self._pointer["wx"]), self.sy(self._pointer["wy"])
 
-        # Active tool overlays (connect, angle, copy ghost, mirror ghost)
         if self.tool_mode:
             ttype = self.tool_mode.get("type")
             if ttype == "connect":
@@ -1107,7 +1088,6 @@ class SceneCanvas(QGraphicsView):
                         lambda x, y: reflect_point(x, y, p1[0], p1[1], p2[0], p2[1]),
                     )
 
-        # Snap cursor reticle
         if self._pointer.get("snap_node_id"):
             self._canvas.addEllipse(px - 10.0, py - 10.0, 20.0, 20.0, QPen(accent, 2.0), QBrush(Qt.NoBrush))
         else:
@@ -1161,14 +1141,21 @@ class SceneCanvas(QGraphicsView):
             cx, cy = self.sx(pos[0]), self.sy(pos[1])
             self._canvas.addEllipse(cx - 5.5, cy - 5.5, 11.0, 11.0, pen_nd, QBrush(ghost_nd))
 
-    def _draw_tag(self, text: str, x: float, y: float, color: QColor, font: QFont) -> None:
+    def _draw_outlined_text(self, text: str, x: float, y: float, color: QColor, font: QFont, halo_width: float = 4.0) -> None:
+        """Emulate SVG `paint-order: stroke`: draw background halo first, then crisp text fill on top."""
         path = QPainterPath()
         path.addText(x, y, font, text)
-        item = QGraphicsPathItem(path)
-        halo = QPen(QColor(CANVAS_BG), 3.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        item.setPen(halo)
-        item.setBrush(QBrush(color))
-        self._canvas.addItem(item)
+
+        halo_item = QGraphicsPathItem(path)
+        halo_pen = QPen(QColor(CANVAS_BG), halo_width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        halo_item.setPen(halo_pen)
+        halo_item.setBrush(Qt.NoBrush)
+        self._canvas.addItem(halo_item)
+
+        fill_item = QGraphicsPathItem(path)
+        fill_item.setPen(Qt.NoPen)
+        fill_item.setBrush(QBrush(color))
+        self._canvas.addItem(fill_item)
 
     # ---- primitive scene item renderers ----------------------------------------
     def _draw_line(self, line, sx, sy) -> None:
@@ -1216,18 +1203,11 @@ class SceneCanvas(QGraphicsView):
         font = QFont()
         font.setPixelSize(label.size)
         font.setBold(label.bold)
-        probe = self._canvas.addSimpleText(label.text, font)
-        box = probe.boundingRect()
-        self._canvas.removeItem(probe)
+        probe = QPainterPath()
+        probe.addText(0.0, 0.0, font, label.text)
+        width = probe.boundingRect().width()
 
         x = sx(label.x) + label.dx
         y = sy(label.y) + label.dy
-        x -= {"start": 0.0, "middle": box.width() / 2, "end": box.width()}[label.anchor]
-
-        path = QPainterPath()
-        path.addText(x, y, font, label.text)
-        item = QGraphicsPathItem(path)
-        halo = QPen(QColor(CANVAS_BG), 4.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        item.setPen(halo)
-        item.setBrush(QBrush(_color(label.role)))
-        self._canvas.addItem(item)
+        x -= {"start": 0.0, "middle": width / 2.0, "end": width}[label.anchor]
+        self._draw_outlined_text(label.text, x, y, _color(label.role), font, 4.0)
