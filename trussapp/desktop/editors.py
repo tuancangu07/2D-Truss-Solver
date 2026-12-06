@@ -1,21 +1,16 @@
-"""The five input tables of the desktop app (points, members, materials, loads, supports).
-
-Styled to match the web UI: rounded cell inputs/dropdowns, per-row delete buttons (✕),
-and a single "+ Add row" button below each table.
-"""
+"""The five input tables of the desktop app (points, members, materials, loads, supports)."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QHeaderView, QLineEdit, QPushButton,
-    QTableWidget, QTabWidget, QVBoxLayout, QWidget,
+    QSizePolicy, QTableWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from ..presentation.i18n import Translator
 
 SUPPORT_KINDS = ["pin", "roller_y", "roller_x"]
 
-# table -> (id prefix, [(col_key, field_type), ...], default values)
 TABLES: dict[str, tuple[str, list[tuple[str, str]], dict[str, str]]] = {
     "points": ("P", [("id", "text"), ("name", "text"), ("x", "number"), ("y", "number")], {"x": "0", "y": "0"}),
     "members": ("T", [("id", "text"), ("name", "text"), ("start_point", "points"), ("end_point", "points"), ("material", "materials")], {}),
@@ -48,6 +43,7 @@ class _TablePage(QWidget):
         self.table.setShowGrid(False)
         self.table.setSelectionMode(QTableWidget.NoSelection)
         self.table.setFocusPolicy(Qt.NoFocus)
+        self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
 
         header = self.table.horizontalHeader()
         for i in range(len(self.columns)):
@@ -59,15 +55,16 @@ class _TablePage(QWidget):
         self.add_button.clicked.connect(self.add_row)
 
         btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(0, 6, 0, 0)
+        btn_row.setContentsMargins(2, 6, 2, 0)
         btn_row.addWidget(self.add_button)
         btn_row.addStretch()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(4)
+        layout.setSpacing(2)
         layout.addWidget(self.table)
         layout.addLayout(btn_row)
+        layout.addStretch(1)
 
     def retranslate(self, t: Translator) -> None:
         self._translator = t
@@ -88,7 +85,7 @@ class _TablePage(QWidget):
         self._rebuild_widgets()
 
     def refresh_dropdowns(self) -> None:
-        if any(ftype != "text" and ftype != "number" for _, ftype in self.columns):
+        if any(ftype not in ("text", "number") for _, ftype in self.columns):
             self._rebuild_widgets()
 
     def _options_for(self, ftype: str) -> list[tuple[str, str]]:
@@ -104,8 +101,9 @@ class _TablePage(QWidget):
         self.table.blockSignals(True)
         self.table.setRowCount(len(self._rows_data))
 
+        row_h = 34
         for r, row in enumerate(self._rows_data):
-            self.table.setRowHeight(r, 34)
+            self.table.setRowHeight(r, row_h)
             for i, (col_key, ftype) in enumerate(self.columns):
                 val = row.get(col_key, "")
                 if ftype in ("text", "number"):
@@ -138,6 +136,10 @@ class _TablePage(QWidget):
             del_btn.clicked.connect(lambda _chk=False, r_idx=r: self.delete_at(r_idx))
             self.table.setCellWidget(r, len(self.columns), self._wrap_cell(del_btn))
 
+        header_h = max(24, self.table.horizontalHeader().sizeHint().height())
+        total_h = header_h + len(self._rows_data) * row_h + 4
+        self.table.setMaximumHeight(total_h)
+        self.table.setMinimumHeight(min(total_h, header_h + 18 * row_h + 4))
         self.table.blockSignals(False)
 
     @staticmethod
@@ -247,7 +249,6 @@ class InputEditorsWidget(QTabWidget):
             page.retranslate(t)
 
     def load(self, data: dict) -> None:
-        """Fill the tables without emitting `data_changed`."""
         for name, page in self._pages.items():
             page.set_rows(data.get(name) or [])
         self._on_ids_updated()
