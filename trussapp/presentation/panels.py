@@ -19,8 +19,8 @@ from .selection import Selection, ViewMode
 @dataclass
 class Table:
     title: str
-    columns: list  # header texts; all "" -> no header row
-    rows: list  # list of lists of strings
+    columns: list
+    rows: list  
     note: str = ""
     note_ok: bool = True
 
@@ -42,8 +42,6 @@ class PanelPresenter:
         if selection.mode is ViewMode.MEMBER:
             return self._member(truss, analysis.member_views[selection.target_id], t)
         return self._overview(analysis, t)
-
-    # ---- overview ----------------------------------------------------------
     def _overview(self, analysis: AnalysisResult, t: Translator) -> list:
         reactions = Table(
             t("panel.reactions"),
@@ -57,7 +55,6 @@ class PanelPresenter:
               t(f"state.{m.state.value}")] for m in analysis.members])
         return [reactions, members]
 
-    # ---- isolated joint ----------------------------------------------------
     def _joint(self, view: JointView, t: Translator) -> list:
         rows = [[f.name, t(f"kind.{f.kind.value}"), fmt_number(f.fx), fmt_number(f.fy),
                  fmt_number(f.magnitude), _angle(f.angle_deg)] for f in view.forces]
@@ -68,7 +65,6 @@ class PanelPresenter:
                    t("pcol.magnitude"), t("pcol.angle")]
         return [Table(t("panel.joint") + f" {view.point_name}", columns, rows, note, view.balanced)]
 
-    # ---- isolated member ---------------------------------------------------
     def _member(self, truss: Truss, view: MemberView, t: Translator) -> list:
         m = view.member
         material = truss.material(m.material)
