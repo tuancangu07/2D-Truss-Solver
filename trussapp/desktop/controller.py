@@ -149,7 +149,7 @@ class ViewModel:
 
 
 class AppController(QObject):
-    changed = Signal()  # the view model has to be redrawn
+    changed = Signal() 
 
     def __init__(self, analysis: TrussAnalysisService | None = None,
                  scenes: SceneBuilder | None = None, panels: PanelPresenter | None = None):
@@ -178,7 +178,6 @@ class AppController(QObject):
             text = text.replace(f"{{{k}}}", str(v))
         return text
 
-    # ---- model ---------------------------------------------------------------
     def load_dict(self, data: dict) -> None:
         self.truss = truss_from_dict(data)
         self.selection.reset()
@@ -189,8 +188,6 @@ class AppController(QObject):
 
     def to_dict(self) -> dict:
         return truss_to_dict(self.truss)
-
-    # ---- selection (one joint OR one member at a time) -----------------------
     def select_joint(self, point_id: str) -> None:
         self._guard(lambda: self.selection.select_joint(point_id))
 
@@ -207,12 +204,11 @@ class AppController(QObject):
         self.lang, self.t = lang, Translator(lang)
         self._publish()
 
-    # ---- internals -----------------------------------------------------------
     def _guard(self, action) -> None:
         try:
             action()
         except (InvalidSelectionError, UnknownEntityError):
-            pass  # ignored: e.g. clicking while another target is isolated
+            pass 
 
     def _recompute(self) -> None:
         self.analysis = self._service.analyze(self.truss)
