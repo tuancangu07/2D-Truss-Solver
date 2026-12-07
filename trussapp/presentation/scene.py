@@ -19,12 +19,10 @@ from ..core.results import AnalysisResult, ArrowStyle, ForceKind, ForceVector, M
 from .i18n import Translator
 from .selection import Selection, ViewMode
 
-# ---- primitives --------------------------------------------------------------
-
 
 @dataclass
 class Ref:
-    kind: str  # "joint" | "member"
+    kind: str 
     id: str
 
 
@@ -52,9 +50,9 @@ class Polygon:
 
 @dataclass
 class Arrow:
-    x1: float  # tail
+    x1: float  
     y1: float
-    x2: float  # head
+    x2: float 
     y2: float
     role: str
     width: float = 3.0
@@ -77,9 +75,9 @@ class Label:
     y: float
     text: str
     role: str = "label"
-    dx: float = 0.0  # pixel offset (screen, +y down)
+    dx: float = 0.0  
     dy: float = 0.0
-    anchor: str = "middle"  # start | middle | end
+    anchor: str = "middle" 
     size: int = 13
     bold: bool = False
     type: str = "label"
@@ -90,13 +88,12 @@ class Scene:
     mode: str
     title: str
     items: list = field(default_factory=list)
-    bounds: tuple = (-1.0, -1.0, 1.0, 1.0)  # xmin, ymin, xmax, ymax (world)
+    bounds: tuple = (-1.0, -1.0, 1.0, 1.0)  
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
-# ---- helpers -----------------------------------------------------------------
 
 _STATE_ROLE = {MemberState.TENSION: "tension", MemberState.COMPRESSION: "compression",
                MemberState.ZERO: "zero"}
@@ -159,15 +156,13 @@ def _bounds(items: list, pad_fraction: float = 0.08) -> tuple:
     return (xmin - pad, ymin - pad, xmax + pad, ymax + pad)
 
 
-# ---- overview ----------------------------------------------------------------
-
 
 class SupportSymbolFactory:
     """Textbook support symbols: pin = triangle, roller = triangle on rollers, hatched ground."""
 
     def build(self, kind: str, x: float, y: float, size: float, wall: float) -> list:
         horizontal = kind == "roller_x"
-        n = (wall, 0.0) if horizontal else (0.0, -1.0)  # node -> ground
+        n = (wall, 0.0) if horizontal else (0.0, -1.0) 
         t = (-n[1], n[0])
 
         def w(a: float, b: float) -> tuple:
@@ -289,9 +284,6 @@ class OverviewSceneBuilder:
         return items
 
 
-# ---- isolated joint ------------------------------------------------------------
-
-
 class JointSceneBuilder:
     L_MIN, L_MAX = 0.4, 1.0
 
@@ -306,9 +298,9 @@ class JointSceneBuilder:
             ux, uy = f.fx / f.magnitude, f.fy / f.magnitude
             size = self.L_MIN + (self.L_MAX - self.L_MIN) * f.magnitude / fmax
             text = self._text(f, t)
-            if f.arrow is ArrowStyle.OUT:  # tension pulls away: tail on the joint
+            if f.arrow is ArrowStyle.OUT:
                 _arrow_with_label(items, 0, 0, ux * size, uy * size, force_role(f), text, False)
-            else:  # compression, loads, reactions: head on the joint
+            else:  
                 _arrow_with_label(items, -ux * size, -uy * size, 0, 0, force_role(f), text, True)
         items.append(Dot(0, 0, 8, "node"))
         items.append(Label(0, 0, view.point_name, "label_node", 12, 20, "start", 18, True))
@@ -330,8 +322,6 @@ class JointSceneBuilder:
         dx, dy, anchor = outward_label(f.toward_x, f.toward_y)
         items.append(Label(hx, hy, f"{f.name} = 0", "label_zero", dx, dy, anchor, bold=True))
 
-
-# ---- isolated member -----------------------------------------------------------
 
 
 class MemberSceneBuilder:
@@ -368,7 +358,6 @@ class MemberSceneBuilder:
         return Scene("member", t("title.member", name=m.name), items, (-bound, -bound, bound, bound))
 
 
-# ---- facade --------------------------------------------------------------------
 
 
 class SceneBuilder:
