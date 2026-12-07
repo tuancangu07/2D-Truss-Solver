@@ -855,7 +855,6 @@ class SceneCanvas(QGraphicsView):
 
         self.set_selection(nodes, members)
 
-    # ---- drawing ---------------------------------------------------------------
     def _redraw(self) -> None:
         self._canvas.clear()
         self._dots, self._lines = [], []
@@ -1157,7 +1156,6 @@ class SceneCanvas(QGraphicsView):
         fill_item.setBrush(QBrush(color))
         self._canvas.addItem(fill_item)
 
-    # ---- primitive scene item renderers ----------------------------------------
     def _draw_line(self, line, sx, sy) -> None:
         x1, y1, x2, y2 = sx(line.x1), sy(line.y1), sx(line.x2), sy(line.y2)
         pen = QPen(_color(line.role), line.width)
