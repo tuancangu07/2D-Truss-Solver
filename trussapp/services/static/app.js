@@ -1,16 +1,5 @@
 "use strict";
-/* Truss analysis web client.
- *
- * Modules:
- *   Api         - fetch wrapper for the gateway
- *   Renderer    - layered SVG renderer with wheel zoom, pan, grid snap,
- *                 window/crossing box selection, smart & polar angle guides,
- *                 and copy/mirror ghost previews
- *   Editor      - the five input tables
- *   ContextMenu - floating right-click menu
- *   MiniModal   - compact dialog for editing coordinates, loads & numeric offsets
- *   App         - state, subgraph copy/mirror, CRUD mutations, i18n & wiring
- */
+
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const SUPPORT_KINDS = ["pin", "roller_y", "roller_x"];
@@ -611,7 +600,6 @@ class Renderer {
         if (dy <= bestDy) { bestDy = dy; alignY = p.y; }
       }
 
-      // 2. Angle ray detection (locked angle takes priority; otherwise Polar Tracking when enabled)
       let bestAngle = null;
       if (isLockedAngle) {
         const angleDeg = normalizeDeg(origin.lockedAngleDeg);
@@ -634,7 +622,7 @@ class Renderer {
       }
 
       if (bestAngle) {
-        // 3. Snap intersection between the extended angle ray and existing nodes' X / Y alignment lines
+        
         let bestInter = null;
         let bestInterDist = tolWorld * 1.5;
 
@@ -667,7 +655,7 @@ class Renderer {
           snappedToIntersection = true;
           guides = this.collectGuidesAt(wx, wy, excludeIds, null, bestInter.forceV, bestInter.forceH);
         } else {
-          // Otherwise snap ray length to grid step
+
           const rawLen = Math.max(step, bestAngle.proj.t);
           const snappedLen = Math.max(step, snapValue(rawLen, step));
           wx = roundCoord(origin.x + Math.cos(bestAngle.angleRad) * snappedLen);
@@ -2734,8 +2722,6 @@ const Api = {
   post: (url, body) => Api.request("POST", url, body),
   put: (url, body) => Api.request("PUT", url, body),
 };
-
-/* ---------------------------------------------------------------- Renderer */
 class Renderer {
   constructor(svg, onSelect) {
     this.svg = svg;
@@ -2785,7 +2771,7 @@ class Renderer {
       "stroke-width": l.width, "stroke-linecap": "round", class: "r-" + l.role };
     if (l.dash) attrs["stroke-dasharray"] = "6 5";
     this.el("line", attrs);
-    if (l.ref) {  // wide invisible line: easy to click on a thin member
+    if (l.ref) {  
       this.mark(this.el("line", { ...attrs, class: "hit", "stroke-width": l.width + 14 }), l.ref);
     }
   }
@@ -2820,8 +2806,6 @@ class Renderer {
     node.textContent = l.text;
   }
 }
-
-/* ------------------------------------------------------------------ Editor */
 const TABLES = {
   points: { prefix: "P", cols: [["id", "text"], ["name", "text"], ["x", "number"], ["y", "number"]] },
   members: { prefix: "T", cols: [["id", "text"], ["name", "text"], ["start_point", "points"],
@@ -2916,7 +2900,6 @@ class Editor {
   }
 }
 
-/* --------------------------------------------------------------------- App */
 const App = {
   id: null, truss: {}, lang: localStorage.getItem("lang") || "en", i18n: {}, mode: "overview",
   target: null, view: null, timer: null, seq: 0,
@@ -2982,16 +2965,14 @@ const App = {
     await this.fetchView();
   },
 
-  /* ---- selection: one joint OR one member at a time ---- */
   select(kind, id) {
-    if (this.mode !== "overview") return;  // go back first
+    if (this.mode !== "overview") return;  
     this.mode = kind; this.target = id;
     this.fetchView();
   },
 
   back() { this.mode = "overview"; this.target = null; this.fetchView(); },
 
-  /* ---- model edits: debounce, save, redraw ---- */
   modelChanged() {
     clearTimeout(this.timer);
     this.timer = setTimeout(async () => {
@@ -3008,7 +2989,7 @@ const App = {
     if (!this.target) qs.delete("target");
     try {
       const view = await Api.get(`/api/trusses/${this.id}/view?${qs}`);
-      if (ticket !== this.seq) return;  // a newer request superseded this one
+      if (ticket !== this.seq) return; 
       this.view = view;
       this.renderView();
     } catch (e) {
