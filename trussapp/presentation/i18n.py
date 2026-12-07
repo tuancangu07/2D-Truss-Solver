@@ -14,7 +14,7 @@ LANGUAGES = {"en": "English", "vi": "Tiếng Việt"}
 _EN = {
     "app.title": "2D PLANAR TRUSS ANALYSIS",
     "app.caption": "Method of joints · pin-jointed trusses · statically determinate",
-    # toolbar / generic UI
+  
     "ui.language": "Language", "ui.template": "Example", "ui.load_template": "Load",
     "ui.open": "Open JSON", "ui.save": "Save JSON", "ui.back": "← Back (Esc)",
     "ui.delete": "Delete", "ui.add_row": "+ Add row", "ui.error": "Error",
@@ -22,7 +22,7 @@ _EN = {
     "ui.hint_overview": "Click a joint or member to isolate it.",
     "ui.hint_joint": "Free-body diagram of joint {name}. Press Esc to go back.",
     "ui.hint_member": "Forces on member {name}. Press Esc to go back.",
-    # input tables
+    
     "tab.points": "Points", "tab.members": "Members", "tab.materials": "Materials",
     "tab.loads": "Loads", "tab.supports": "Supports",
     "col.id": "ID", "col.name": "Name", "col.x": "X (m)", "col.y": "Y (m)",
@@ -30,24 +30,22 @@ _EN = {
     "col.A": "A (m²)", "col.E": "E (1e9 Pa)", "col.density": "ρ (kg/m³)",
     "col.point": "Point", "col.Fx": "Fx (N)", "col.Fy": "Fy (N)", "col.type": "Type",
     "support.pin": "Pin", "support.roller_y": "Roller Y", "support.roller_x": "Roller X",
-    # examples
+
     "template.warren_example": "Warren truss (reference sketch)",
     "template.triangle": "Simple triangle",
     "template.warren_blank": "Warren truss, no loads",
     "template.cantilever_bracket": "Cantilever wall bracket",
     "template.pratt_example": "Pratt truss, 4 panels",
     "template.king_post_with_wind": "King-post roof truss with wind",
-    # drawing (the page derives the target name from "<word> <name>")
     "title.overview": "Truss overview", "title.joint": "Joint {name}", "title.member": "Member {name}",
     "scene.member_force": "{name} = {value} N ({state})",
     "state.tension": "tension", "state.compression": "compression", "state.zero": "zero",
-    # status
+
     "status.solved": "Solved: reactions and member forces computed.",
     "status.invalid_input": "Invalid input data.",
     "status.unstable_external": "Externally unstable: the supports cannot hold the truss.",
     "status.unstable_internal": "Internally unstable: the members form a mechanism.",
     "status.indeterminate": "Statically indeterminate (m + r > 2n): not solved by this method.",
-    # issues
     "issue.blank_id": "Table {table}, row {row}: the id is empty.",
     "issue.duplicate_id": "Table {table}: duplicate id '{id}'.",
     "issue.no_points": "There are no points.",
@@ -68,7 +66,7 @@ _EN = {
     "issue.status_unstable_external": "Reactions are not enough to restrain rigid-body motion.",
     "issue.status_unstable_internal": "The truss has {mechanisms} mechanism(s).",
     "issue.status_indeterminate": "Degree of indeterminacy: {degree}.",
-    # result tables
+   
     "panel.reactions": "Support reactions", "panel.members": "Member forces",
     "panel.joint": "Forces on the joint", "panel.member": "Member data",
     "panel.member_ends": "Forces applied on the member ends",
